@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "aerorush_decode.h"
 #include "log.h"
 #include "receiver.h"
 #include "spectrum.h"
@@ -691,6 +692,7 @@ void Radio::decode_loop() {
   std::shared_ptr<FrontEnd> cur;
   double busy = 0;
   int64_t t0 = now_ms();
+  std::vector<uint8_t> aero_buf;  // AERORUSH decoder's RGBX frame (persists across blocks; Frame points into it)
   while (!_stop) {
     DemodBlock blk;
     if (!_decq.pop(blk, 200, _stop)) continue;
@@ -701,7 +703,11 @@ void Radio::decode_loop() {
       _fps_t0_ms = now_ms();
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
-    cur->decode(blk.d, blk.t_sampled);
+    // route 3 / AERORUSH: when selected, decode with our own decoder (same discriminator output, same sink)
+    if (g_aerorush_decoder.load(std::memory_order_relaxed))
+      aerorush_decode(blk.d, cur->fs_demod(), 720, 484, _gate.sink(), blk.t_sampled, aero_buf);
+    else
+      cur->decode(blk.d, blk.t_sampled);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     _decq.recycle(std::move(blk));
     const int64_t t = now_ms();

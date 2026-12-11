@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "aerorush_decode.h"
 #include "log.h"
 #include "radio.h"
 #include "screen.h"
@@ -329,6 +330,11 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesSurface(JNIEnv *en
 // route 3 / goggles2: how the picture fills the goggles — aspect (4:3 or 16:9) and fit (0 Fit / 1 Stretch / 2 Crop).
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesView(JNIEnv *, jclass, jfloat aspect, jint fit) {
   if (g_screen) g_screen->set_goggles_view(aspect, fit);
+}
+
+// AERORUSH: select our own decoder (true) or fpvDROID's (false) for the analog path. A/B on hardware.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setAerorushDecoder(JNIEnv *, jclass, jboolean on) {
+  kp::g_aerorush_decoder.store(on == JNI_TRUE, std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_redraw(JNIEnv *, jclass) {

@@ -225,6 +225,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         gogglesOut.setSize(gw, gh)
         if (settings.gogglesOut) gogglesOut.start() else gogglesOut.stop()
         engine.setGogglesView(settings.aspect, settings.gogglesOutFit)
+        engine.setAerorushDecoder(settings.aerorushDecoder)   // AERORUSH decoder A/B selection
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -445,6 +446,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** route 3 / goggles2: the DJI Goggles output toggle or its fit changed. */
     override fun onGogglesOut() = applyGogglesOut()
+
+    /** AERORUSH: the analog decoder selection changed. */
+    override fun onDecoder() = engine.setAerorushDecoder(settings.aerorushDecoder)
 
     override fun onPicture() = applyPicture()
 

@@ -89,6 +89,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onView()
         /** route 3 / goggles2: the DJI Goggles 2 output toggle or its fit changed. */
         fun onGogglesOut() {}
+        /** AERORUSH: the analog decoder selection changed. */
+        fun onDecoder() {}
         /** A picture switch changed. */
         fun onPicture()
         /** A signal setting changed. */
@@ -677,6 +679,13 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 s.gogglesOutSize = i
                 on.onGogglesOut()
             }.sized(dpi(240f))))
+        // AERORUSH: pick the analog decoder (fpvDROID's mature one, or ours — for on-hardware A/B)
+        p.addView(divider(context))
+        p.addView(SettingRow(context, "Decoder", "Which analog decoder turns the signal into a picture",
+            Segmented(context, listOf("fpvDROID", "AERORUSH"), if (s.aerorushDecoder) 1 else 0) { i ->
+                s.aerorushDecoder = i == 1
+                on.onDecoder()
+            }.sized(dpi(200f))))
         return p
     }
 
