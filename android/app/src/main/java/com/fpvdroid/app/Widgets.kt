@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 
 /** The menu's look: white on dark panels over a black screen, one accent colour. */
 object Skin {
-    val ACCENT = Color.rgb(61, 220, 180)
+    val ACCENT = Color.rgb(0xF0, 0x8E, 0x45)   // AERORUSH orange
     val TEXT = Color.argb(242, 255, 255, 255)
     val TEXT_2 = Color.argb(194, 255, 255, 255)   // what explains
     val TEXT_3 = Color.argb(150, 255, 255, 255)   // what merely labels
