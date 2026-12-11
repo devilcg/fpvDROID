@@ -192,6 +192,12 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 
 ## Credits
 
+- [fpvDROID](https://github.com/Auburn/fpvDROID) by Auburn is the project this AERORUSH fork builds on. The entire
+  analog SDR receiver and decoder — band scan, demodulation and picture — is Auburn's work (`native/radio`,
+  `native/dsp`, `third_party/wifi-sdr`). This fork reuses it unchanged and adds only the DJI Goggles 2 output
+  (`com.fpvdroid.goggles`, `native/render` goggles path): it sends Auburn's decoded SDR picture straight to DJI
+  Goggles 2 in Virtual Flight over USB, to watch analog FPV in the goggles at SDR latency — with no capture card or
+  HDMI box in the path. Thanks to Auburn and the upstream authors below.
 - [kepyur](https://github.com/gilankpam/kepyur) is the app fpvDROID is forked from, and the source of its HDZero
   decoder.
 - [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
