@@ -10,7 +10,6 @@
 // it gives any (display_timing.h).
 #pragma once
 #include <EGL/egl.h>
-#include <GLES3/gl3.h>   // glReadPixels for the goggles centre-probe
 #ifndef EGL_RECORDABLE_ANDROID
 #define EGL_RECORDABLE_ANDROID 0x3142   // from <EGL/eglext.h>: a surface the video encoder can record
 #endif
@@ -80,6 +79,14 @@ public:
     _g_h_next = height;
     _g_win_next_set = true;
     _cv.notify_all();
+  }
+
+  // route 3 / goggles2: how the picture fills the goggles — the camera's shape (4:3 or 16:9) and the fit (0 Fit:
+  // black bars, 1 Stretch, 2 Crop: fill the goggles). Set from the menu; the render thread reads it next frame.
+  void set_goggles_view(float aspect, int fit) {
+    std::lock_guard<std::mutex> l(_m);
+    if (aspect > 0) _g_aspect = aspect;
+    _g_fit = fit == 1 ? Fit::Stretch : fit == 2 ? Fit::Crop : Fit::Fit;
   }
 
   // The picture stays for up to `ms` (dimmed once it is stale, not faded into NO SIGNAL), and clear() is ignored meanwhile:
@@ -519,8 +526,8 @@ private:
     }
     _g_gl.upload(_last.data(), _lw, _lh, 0, _lh);
     ViewOpts gv;
-    gv.aspect = 4.f / 3;
-    gv.fit = Fit::Fit;
+    gv.aspect = _g_aspect;   // the camera's shape (4:3 or 16:9), set from the menu
+    gv.fit = _g_fit;         // Fit (bars), Crop (fill the goggles), or Stretch
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
@@ -529,19 +536,6 @@ private:
     eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &gw);
     eglQuerySurface(_dpy, _g_surf, EGL_HEIGHT, &gh);
     _g_gl.draw(0, gw, gh, gv, gs);
-    // One-shot probe: read the centre row back and report which columns actually hold the picture.
-    // Tells us exactly where the picture sits in the encoder frame (left-aligned vs centred).
-    if (_g_probe < 3 && gw > 0 && gh > 0) {
-      std::vector<uint8_t> row(static_cast<size_t>(gw) * 4, 0);
-      glReadPixels(0, gh / 2, gw, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
-      int lo = -1, hi = -1;
-      for (int x = 0; x < gw; x++) {
-        const int lum = row[x * 4] + row[x * 4 + 1] + row[x * 4 + 2];
-        if (lum > 24) { if (lo < 0) lo = x; hi = x; }
-      }
-      KP_LOGI("screen: goggles probe src=%dx%d frame=%dx%d picture cols %d..%d (centre row)", _lw, _lh, gw, gh, lo, hi);
-      _g_probe++;
-    }
     eglSwapBuffers(_dpy, _g_surf);
     if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
   }
@@ -773,7 +767,8 @@ private:
   int _g_w = 0, _g_h = 0;
   VideoRenderer _g_gl;                   // its own renderer (GL objects belong to one context)
   bool _g_gl_ready = false;
-  int _g_probe = 0;                      // goggles centre-probe: log the first few frames only
+  float _g_aspect = 4.f / 3;             // the goggles picture's shape and fit, set from the menu (set_goggles_view)
+  Fit _g_fit = Fit::Fit;
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)

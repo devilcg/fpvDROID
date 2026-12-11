@@ -87,6 +87,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onScan()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
+        /** route 3 / goggles2: the DJI Goggles 2 output toggle or its fit changed. */
+        fun onGogglesOut() {}
         /** A picture switch changed. */
         fun onPicture()
         /** A signal setting changed. */
@@ -652,6 +654,22 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         eyeRow(sliderRow("Vertical offset", { "Moves both pictures down or up" }, -1f, 1f, s.eyeOffsetY, 0f,
             fromDetent = true) { s.eyeOffsetY = it })
         showEyeRows()
+        // route 3 / goggles2: the DJI Goggles 2 USB output (separate from the phone-in-goggles stereo view above)
+        p.addView(divider(context))
+        p.addView(SettingRow(context, "DJI Goggles 2 output",
+            "Send the picture to a DJI Goggles 2 / Integra plugged into USB (Virtual Flight)",
+            Toggle(context, s.gogglesOut) { v ->
+                s.gogglesOut = v
+                on.onGogglesOut()
+            }))
+        p.addView(divider(context))
+        val gFitIdx = when (s.gogglesOutFit) { Settings.CROP -> 1; Settings.STRETCH -> 2; else -> 0 }
+        val gFitCode = intArrayOf(Settings.FIT, Settings.CROP, Settings.STRETCH)
+        p.addView(SettingRow(context, "Goggles fit", "How the picture fills the goggles: bars, fill, or stretch",
+            Segmented(context, listOf("Fit", "Fill", "Stretch"), gFitIdx) { i ->
+                s.gogglesOutFit = gFitCode[i]
+                on.onGogglesOut()
+            }.sized(dpi(216f))))
         return p
     }
 

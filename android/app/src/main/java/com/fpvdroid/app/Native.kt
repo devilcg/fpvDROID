@@ -93,6 +93,8 @@ interface Engine {
     /** route 3 / goggles2: a second Surface to also draw onto (a MediaCodec encoder input surface for a DJI
      *  Goggles 2), or null to stop. */
     fun setGogglesSurface(surface: Surface?, width: Int, height: Int) {}
+    /** route 3 / goggles2: how the picture fills the goggles — aspect (4:3 or 16:9) and fit (0 Fit / 1 Stretch / 2 Crop). */
+    fun setGogglesView(aspect: Float, fit: Int) {}
     /** Draw again (the Surface changed size). */
     fun redraw()
     /** Debug: a moving test picture in place of video (no adapter needed), for looking at the screen side alone. */
@@ -168,6 +170,7 @@ object Native : Engine {
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun setGogglesSurface(surface: Surface?, width: Int, height: Int)
+    external override fun setGogglesView(aspect: Float, fit: Int)
     external override fun redraw()
     external override fun testCard(on: Boolean)
     external override fun setDebugEnv(key: String, value: String)

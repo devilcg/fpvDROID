@@ -67,6 +67,9 @@ class Settings(private val prefs: SharedPreferences) {
     var fit by pref("fit", FIT)
     var scale by pref("scale", 1f)                           // SCALE_MIN..SCALE_MAX
     var goggles by pref("goggles", false)
+    // route 3 / goggles2: the USB output to a DJI Goggles 2 (separate from [goggles], the phone-in-goggles stereo view)
+    var gogglesOut by pref("goggles_out", true)              // send the picture to a plugged-in DJI Goggles 2
+    var gogglesOutFit by pref("goggles_out_fit", FIT)        // how the picture fills the goggles: FIT / CROP (fill) / STRETCH
     // goggles: their own size, in place of scale, and the pictures lined up with their lenses (-1..1, 0 in the middle)
     var gogglesScale by pref("goggles_scale", 1f)            // SCALE_MIN..SCALE_MAX
     var eyeSpacing by pref("eye_spacing", 0f)                // pictures apart .. together: ±EYE_SHIFT_MAX of the width

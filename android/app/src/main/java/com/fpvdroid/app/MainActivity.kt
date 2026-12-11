@@ -216,7 +216,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
-        gogglesOut.start()   // route 3 / goggles2: send to a DJI Goggles 2 if one is plugged in
+        applyGogglesOut()   // route 3 / goggles2: send to a DJI Goggles 2 if one is plugged in and the output is on
+    }
+
+    /** route 3 / goggles2: start or stop the DJI Goggles 2 output per the setting, and push its fit to the renderer. */
+    private fun applyGogglesOut() {
+        if (settings.gogglesOut) gogglesOut.start() else gogglesOut.stop()
+        engine.setGogglesView(settings.aspect, settings.gogglesOutFit)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -432,7 +438,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onView() {
         applyView()
         applyBrightness()
+        engine.setGogglesView(settings.aspect, settings.gogglesOutFit)   // the goggles follow the camera's 4:3/16:9
     }
+
+    /** route 3 / goggles2: the DJI Goggles output toggle or its fit changed. */
+    override fun onGogglesOut() = applyGogglesOut()
 
     override fun onPicture() = applyPicture()
 

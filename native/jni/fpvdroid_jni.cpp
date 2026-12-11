@@ -326,6 +326,11 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesSurface(JNIEnv *en
   else if (win) ANativeWindow_release(win);
 }
 
+// route 3 / goggles2: how the picture fills the goggles — aspect (4:3 or 16:9) and fit (0 Fit / 1 Stretch / 2 Crop).
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesView(JNIEnv *, jclass, jfloat aspect, jint fit) {
+  if (g_screen) g_screen->set_goggles_view(aspect, fit);
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_redraw(JNIEnv *, jclass) {
   if (g_screen) g_screen->redraw();
 }
