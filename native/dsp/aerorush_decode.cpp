@@ -64,96 +64,129 @@ void fir(const float *x, int n, const float *h, int taps, std::vector<float> &ou
 
 void aerorush_decode(const std::vector<float> &din, double fs, int width, int height,
                      const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch) {
-  const int nd = (int)din.size();
-  scratch.assign((size_t)width * height * 4, 0);
-  if (nd < 2000 || fs <= 0) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
+  // fpvDROID feeds the discriminator output in sub-field blocks (~tens of lines each); accumulate about
+  // one field before decoding, so sync lock + field assembly have enough (our decoder is batch, not streaming).
+  static thread_local std::vector<float> acc;
+  if (fs <= 0) return;
+  if (!din.empty()) acc.insert(acc.end(), din.begin(), din.end());
+  const size_t need = (size_t)(fs * 0.021);                 // ~one PAL field (20 ms) + margin
+  if (acc.size() < need || acc.size() < 4000) return;        // wait for a full field; emit nothing meanwhile
+  if (acc.size() > need * 4) acc.erase(acc.begin(), acc.end() - need * 2);  // cap backlog if we fall behind
 
-  // video LPF -> composite
-  std::vector<float> d(din);
-  std::vector<float> hlp; make_lowpass(hlp, 31, fs, 4.2e6);
+  std::vector<float> d(acc);
+  const int nd = (int)d.size();
+  acc.clear();
+  scratch.assign((size_t)width * height * 4, 0);
+
+  // match the validated offline path's post-discriminator preprocessing: FM-click clip (median +/- 6 MAD)
+  // then one-pole de-emphasis. Without it the raw discriminator stream's HF content derails sync/colour.
+  {
+    float md = medianf(d.data(), nd);
+    std::vector<float> ad(nd);
+    for (int i = 0; i < nd; i++) ad[i] = std::fabs(d[i] - md);
+    float mad = 1.4826f * medianf(ad.data(), nd) + 1e-9f;
+    for (int i = 0; i < nd; i++) { if (d[i] > md + 6 * mad) d[i] = md + 6 * mad; else if (d[i] < md - 6 * mad) d[i] = md - 6 * mad; }
+    double a = std::exp(-1.0 / (fs * 0.15e-6)), acc2 = 0;
+    for (int i = 0; i < nd; i++) { acc2 = (1 - a) * d[i] + a * acc2; d[i] = (float)acc2; }
+  }
+
+  // filter cutoffs must stay below Nyquist: at the 8812BU's low stream rates (2.5-5 MS/s) the video band
+  // is only ~fs/2, so cap every cutoff and drop colour (its subcarrier is above Nyquist) -> mono picture.
+  const double fc_cvbs = fmin(4.2e6, 0.42 * fs), fc_luma = fmin(3.2e6, 0.42 * fs);
+  std::vector<float> hlp; make_lowpass(hlp, 31, fs, fc_cvbs);
   std::vector<float> cvbs; fir(d.data(), nd, hlp.data(), 31, cvbs);
-  // sync-band signal (computed before polarity, since luma derives from cvbs)
   std::vector<float> hs; make_lowpass(hs, 31, fs, 0.3e6);
   std::vector<float> s; fir(cvbs.data(), nd, hs.data(), 31, s);
 
-  // auto-detect video polarity + line period: PAL (15625) / NTSC (15734), either FM sign. For each
-  // polarity, count sync falling edges spaced one line apart; take their median spacing as the period.
-  double gmin = fs / 17000.0, gmax = fs / 15000.0;  // one full line; half-line vsync pulses fall below gmin
-  std::vector<float> ss(nd);
-  int pol = 1, best = -1; double spl = fs / 15625.0;
-  for (int p = 0; p < 2; p++) {
-    float sign = p ? -1.f : 1.f;
-    for (int i = 0; i < nd; i++) ss[i] = sign * s[i];
-    float plo = percentile(ss.data(), nd, 2.0), pmed = medianf(ss.data(), nd), pthr = plo + 0.35f * (pmed - plo);
-    std::vector<float> gaps; int prev = -1;
-    for (int i = 1; i < nd; i++) if (!(ss[i - 1] < pthr) && (ss[i] < pthr)) {
-      if (prev >= 0) { int g = i - prev; if (g >= gmin && g <= gmax) gaps.push_back((float)g); }
-      prev = i;
-    }
-    if ((int)gaps.size() > best) { best = (int)gaps.size(); pol = p ? -1 : 1;
-      spl = gaps.empty() ? fs / 15625.0 : medianf(gaps.data(), (int)gaps.size()); }
-  }
-  if (pol == -1) for (int i = 0; i < nd; i++) { cvbs[i] = -cvbs[i]; s[i] = -s[i]; }
-  if (!(spl > gmin && spl < gmax)) spl = fs / 15625.0;
-  double line_hz = fs / spl, chroma = (line_hz < 15680.0) ? 4433618.75 : 3579545.0;  // PAL vs NTSC
-
-  // luma: chroma notch + LPF 3.2MHz ; sync height: LPF 0.5MHz (from possibly-negated cvbs)
-  std::vector<float> hn; make_notch(hn, 63, fs, chroma, 1.1e6);
-  std::vector<float> tmp; fir(cvbs.data(), nd, hn.data(), 63, tmp);
-  std::vector<float> hl2; make_lowpass(hl2, 31, fs, 3.2e6);
-  std::vector<float> luma; fir(tmp.data(), nd, hl2.data(), 31, luma);
-  std::vector<float> hsm; make_lowpass(hsm, 31, fs, 0.5e6);
-  std::vector<float> sm; fir(cvbs.data(), nd, hsm.data(), 31, sm);
+  // geometry (same for PAL/NTSC in microseconds)
+  const double gmin = fs / 17000.0, gmax = fs / 15000.0;  // one full line; half-line vsync pulses fall below gmin
   const int sw = (int)std::lround(4.7e-6 * fs);
   const int bp0 = sw + (int)std::lround(1.5e-6 * fs), bp1 = bp0 + (int)std::lround(2.5e-6 * fs);
   const int a0 = (int)std::lround(9.4e-6 * fs), a1 = a0 + (int)std::lround(52.0e-6 * fs), W = a1 - a0;
   if (W <= 1) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
+  const int Wout = width;
 
-  // sync detect + period lock
-  float lo = percentile(s.data(), nd, 2.0), med = medianf(s.data(), nd), thr = lo + 0.35f * (med - lo);
-  std::vector<int> starts; int first = -1;
-  for (int i = 1; i < nd; i++) if (!(s[i - 1] < thr) && (s[i] < thr)) { first = i; break; }
-  if (first < 0) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
-  starts.push_back(first); double pos = first, win = 0.12 * spl;
-  while (pos + spl < nd) {
-    double pred = pos + spl; int best = (int)std::lround(pred); double bd = 1e18;
-    for (int i = (int)(pred - win); i <= (int)(pred + win); i++)
-      if (i > 0 && i < nd && !(s[i - 1] < thr) && (s[i] < thr) && std::fabs(i - pred) < bd) { bd = std::fabs(i - pred); best = i; }
-    starts.push_back(best); pos = best;
+  // Try both FM polarities; keep the field with the higher adjacent-line coherence. Real video is
+  // vertically coherent; a wrong-polarity lock samples across line boundaries and is not. This also
+  // settles degenerate content (e.g. colour bars) gracefully. Line period is measured per polarity
+  // from sync-edge spacing (PAL 15625 / NTSC 15734).
+  std::vector<std::vector<float>> best_rows; float best_coh = -2.f;
+  for (int p = 0; p < 2; p++) {
+    float sign = p ? -1.f : 1.f;
+    std::vector<float> sp(nd); for (int i = 0; i < nd; i++) sp[i] = sign * s[i];
+    float plo = percentile(sp.data(), nd, 2.0), pmed = medianf(sp.data(), nd), pthr = plo + 0.35f * (pmed - plo);
+    std::vector<float> gaps; int prev = -1;
+    for (int i = 1; i < nd; i++) if (!(sp[i - 1] < pthr) && (sp[i] < pthr)) {
+      if (prev >= 0) { int g = i - prev; if (g >= gmin && g <= gmax) gaps.push_back((float)g); }
+      prev = i;
+    }
+    double spl = gaps.empty() ? fs / 15625.0 : medianf(gaps.data(), (int)gaps.size());
+    if (!(spl > gmin && spl < gmax)) spl = fs / 15625.0;
+    double line_hz = fs / spl, chroma = (line_hz < 15680.0) ? 4433618.75 : 3579545.0;
+
+    // luma: chroma notch only when subcarrier is below Nyquist (else mono) ; flip to this polarity
+    std::vector<float> tmp;
+    if (chroma < 0.45 * fs) { std::vector<float> hn; make_notch(hn, 63, fs, chroma, 1.1e6); fir(cvbs.data(), nd, hn.data(), 63, tmp); }
+    else tmp = cvbs;
+    std::vector<float> hl2; make_lowpass(hl2, 31, fs, fc_luma);
+    std::vector<float> lum; fir(tmp.data(), nd, hl2.data(), 31, lum);
+    std::vector<float> hsm; make_lowpass(hsm, 31, fs, 0.5e6);
+    std::vector<float> smv; fir(cvbs.data(), nd, hsm.data(), 31, smv);
+    for (int i = 0; i < nd; i++) { lum[i] *= sign; smv[i] *= sign; }
+
+    // period lock
+    std::vector<int> starts; int first = -1;
+    for (int i = 1; i < nd; i++) if (!(sp[i - 1] < pthr) && (sp[i] < pthr)) { first = i; break; }
+    if (first < 0) continue;
+    starts.push_back(first); double pos = first, win = 0.12 * spl;
+    while (pos + spl < nd) {
+      double pred = pos + spl; int bi = (int)std::lround(pred); double bd = 1e18;
+      for (int i = (int)(pred - win); i <= (int)(pred + win); i++)
+        if (i > 0 && i < nd && !(sp[i - 1] < pthr) && (sp[i] < pthr) && std::fabs(i - pred) < bd) { bd = std::fabs(i - pred); bi = i; }
+      starts.push_back(bi); pos = bi;
+    }
+
+    // per-line sync height -> median gate
+    std::vector<float> sh;
+    for (size_t li = 0; li < starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
+      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (smv[i] < tip) tip = smv[i];
+      sh.push_back(medianv(smv, s0 + bp0, s0 + bp1) - tip);
+    }
+    float msh = sh.empty() ? 1.f : medianf(sh.data(), (int)sh.size());
+
+    std::vector<std::vector<float>> rows; std::vector<float> lastgood;
+    for (size_t li = 0; li < starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
+      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (smv[i] < tip) tip = smv[i];
+      float hgt = medianv(smv, s0 + bp0, s0 + bp1) - tip;
+      if (hgt >= 0.6f * msh && hgt <= 1.6f * msh) {
+        float black = medianv(lum, s0 + bp0, s0 + bp1);
+        std::vector<float> row(Wout);
+        for (int x = 0; x < Wout; x++) { double fx = (double)x * (W - 1) / (Wout - 1); int xi = (int)fx; double fr = fx - xi;
+          int xi2 = xi < W - 1 ? xi + 1 : xi; row[x] = (lum[s0 + a0 + xi] * (1 - fr) + lum[s0 + a0 + xi2] * fr) - black; }
+        lastgood = row; rows.push_back(std::move(row));
+      } else if (!lastgood.empty()) rows.push_back(lastgood);
+    }
+    if (rows.empty()) continue;
+
+    // adjacent-line coherence
+    double coh = 0; int cnt = 0;
+    for (size_t r = 1; r < rows.size(); r++) {
+      const std::vector<float> &A = rows[r - 1], &B = rows[r];
+      double ma = 0, mb = 0; for (int x = 0; x < Wout; x++) { ma += A[x]; mb += B[x]; } ma /= Wout; mb /= Wout;
+      double sa = 0, sb = 0, sab = 0;
+      for (int x = 0; x < Wout; x++) { double da = A[x] - ma, db = B[x] - mb; sa += da * da; sb += db * db; sab += da * db; }
+      if (sa > 1e-9 && sb > 1e-9) { coh += sab / std::sqrt(sa * sb); cnt++; }
+    }
+    float coherence = cnt ? (float)(coh / cnt) : 0.f;
+    if (coherence > best_coh) { best_coh = coherence; best_rows = std::move(rows); }
   }
+  if (best_rows.empty()) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
 
-  // per-line sync height -> median
-  std::vector<float> sh;
-  for (int li = 0; li < (int)starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
-    float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (sm[i] < tip) tip = sm[i];
-    sh.push_back(medianv(sm, s0 + bp0, s0 + bp1) - tip);
-  }
-  float msh = sh.empty() ? 1.f : medianf(sh.data(), (int)sh.size());
-
-  // gate + flywheel coast, resample active to W_out, collect field rows
-  const int Wout = width;  // resample straight to the frame width
-  std::vector<std::vector<float>> rows;
-  std::vector<float> lastgood;
-  for (int li = 0; li < (int)starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
-    float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (sm[i] < tip) tip = sm[i];
-    float hgt = medianv(sm, s0 + bp0, s0 + bp1) - tip;
-    if (hgt >= 0.6f * msh && hgt <= 1.6f * msh) {
-      float black = medianv(luma, s0 + bp0, s0 + bp1);
-      std::vector<float> row(Wout);
-      for (int x = 0; x < Wout; x++) { double fx = (double)x * (W - 1) / (Wout - 1); int xi = (int)fx; double fr = fx - xi;
-        int xi2 = xi < W - 1 ? xi + 1 : xi; row[x] = (luma[s0 + a0 + xi] * (1 - fr) + luma[s0 + a0 + xi2] * fr) - black; }
-      lastgood = row; rows.push_back(std::move(row));
-    } else if (!lastgood.empty()) rows.push_back(lastgood);
-  }
-  if (rows.empty()) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
-
-  // normalise over all pixels
+  std::vector<std::vector<float>> &rows = best_rows;
   std::vector<float> flat; flat.reserve(rows.size() * Wout);
   for (auto &r : rows) for (float v : r) flat.push_back(v);
   float blk = percentile(flat.data(), (int)flat.size(), 4.0), wht = percentile(flat.data(), (int)flat.size(), 99.0);
   float inv = 1.f / (wht - blk + 1e-6f);
-
-  // write RGBX, resampling rows -> height
   const int R = (int)rows.size();
   for (int y = 0; y < height; y++) {
     int r = (int)((double)y * (R - 1) / (height - 1 > 0 ? height - 1 : 1)); if (r < 0) r = 0; if (r >= R) r = R - 1;
