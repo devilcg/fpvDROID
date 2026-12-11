@@ -49,6 +49,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val engine = Engine.get()
     private lateinit var settings: Settings
     private lateinit var link: UsbLink
+    private lateinit var gogglesOut: GogglesOutput   // route 3 / goggles2
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
@@ -123,6 +124,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         buildUi()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
+        gogglesOut = GogglesOutput(this, engine::log)
         handleIntent(intent)
         link.start()
     }
@@ -214,6 +216,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
+        gogglesOut.start()   // route 3 / goggles2: send to a DJI Goggles 2 if one is plugged in
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -223,6 +226,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onStop() {
         foreground = false
+        gogglesOut.stop()
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
@@ -245,6 +249,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        gogglesOut.stop()
         link.stop()
         super.onDestroy()
     }

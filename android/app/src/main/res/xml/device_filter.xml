@@ -8,4 +8,6 @@
     <usb-device vendor-id="9047" product-id="312" />
     <!-- Realtek RTL8812BU -->
     <usb-device vendor-id="3034" product-id="47122" />
+    <!-- DJI Goggles 2 / Integra (Virtual Flight PC interface) -->
+    <usb-device vendor-id="11427" product-id="32" />
 </resources>
