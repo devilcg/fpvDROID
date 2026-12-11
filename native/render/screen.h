@@ -10,6 +10,9 @@
 // it gives any (display_timing.h).
 #pragma once
 #include <EGL/egl.h>
+#ifndef EGL_RECORDABLE_ANDROID
+#define EGL_RECORDABLE_ANDROID 0x3142   // from <EGL/eglext.h>: a surface the video encoder can record
+#endif
 #include <android/native_window.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -441,56 +444,85 @@ private:
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg)) _timing.stop_frame_times();
   }
 
-  // route 3 / goggles2: (re)make the EGL surface for the goggles encoder window. Reuses the display's EGL display,
-  // config and context, so the frame uploaded to _gl this present is drawn straight onto it too. Needs the display
-  // to be up first (that is where _ctx is created); asked for earlier, it is ignored and can be set again later.
-  void take_goggles_window(ANativeWindow *w, int gw, int gh) {
+  // route 3 / goggles2: a recordable EGL config for the encoder's input surface. The display config is NOT
+  // recordable, and a MediaCodec input surface made with it makes the encoder abort ("dequeue output buffer
+  // cancelled"); the AERORUSH bridge uses a recordable config too. 8-bit RGBA matches the display context.
+  static EGLConfig pick_recordable_config(EGLDisplay dpy) {
+    const EGLint attr[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                           EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                           EGL_RECORDABLE_ANDROID, 1, EGL_NONE};
+    EGLConfig c = nullptr;
+    EGLint n = 0;
+    if (!eglChooseConfig(dpy, attr, &c, 1, &n) || n < 1) return nullptr;
+    return c;
+  }
+
+  void drop_goggles() {
+    if (_g_ctx != EGL_NO_CONTEXT && _g_surf != EGL_NO_SURFACE) {
+      eglMakeCurrent(_dpy, _g_surf, _g_surf, _g_ctx);
+      if (_g_gl_ready) { _g_gl.destroy(true); _g_gl_ready = false; }
+      eglMakeCurrent(_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    }
     if (_g_surf != EGL_NO_SURFACE) { eglDestroySurface(_dpy, _g_surf); _g_surf = EGL_NO_SURFACE; }
+    if (_g_ctx != EGL_NO_CONTEXT) { eglDestroyContext(_dpy, _g_ctx); _g_ctx = EGL_NO_CONTEXT; }
     if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
+    if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
+  }
+
+  // (re)make the goggles encoder surface with its OWN recordable-config context and renderer, like the bridge.
+  // Needs the display up first (shares its EGLDisplay); asked for earlier it is ignored and can be set again later.
+  void take_goggles_window(ANativeWindow *w, int gw, int gh) {
+    drop_goggles();
     _g_w = gw;
     _g_h = gh;
     if (!w) return;
-    if (_dpy == EGL_NO_DISPLAY || _ctx == EGL_NO_CONTEXT) {
+    if (_dpy == EGL_NO_DISPLAY) {
       ANativeWindow_release(w);
       KP_LOGW("screen: goggles surface asked for before the display was up; ignored");
       return;
     }
-    _g_win = w;
-    EGLint format = 0;
-    eglGetConfigAttrib(_dpy, _cfg, EGL_NATIVE_VISUAL_ID, &format);
-    ANativeWindow_setBuffersGeometry(w, gw, gh, format);
-    _g_surf = eglCreateWindowSurface(_dpy, _cfg, w, nullptr);
-    if (_g_surf == EGL_NO_SURFACE) {
-      KP_LOGE("screen: no goggles window surface (0x%x)", eglGetError());
-      ANativeWindow_release(_g_win);
-      _g_win = nullptr;
+    _g_cfg = pick_recordable_config(_dpy);
+    if (!_g_cfg) { ANativeWindow_release(w); KP_LOGE("screen: no recordable EGL config for the goggles"); return; }
+    const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    _g_ctx = eglCreateContext(_dpy, _g_cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (_g_ctx == EGL_NO_CONTEXT) {
+      ANativeWindow_release(w);
+      KP_LOGE("screen: no goggles GL context (0x%x)", eglGetError());
       return;
     }
-    if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);  // leave the display current
+    _g_win = w;
+    _g_surf = eglCreateWindowSurface(_dpy, _g_cfg, w, nullptr);   // the codec sets the size: no setBuffersGeometry
+    if (_g_surf == EGL_NO_SURFACE || !eglMakeCurrent(_dpy, _g_surf, _g_surf, _g_ctx)) {
+      KP_LOGE("screen: no goggles window surface (0x%x)", eglGetError());
+      drop_goggles();
+      return;
+    }
+    eglSwapInterval(_dpy, 0);
+    _g_gl_ready = _g_gl.init();
+    if (!_g_gl_ready) KP_LOGE("screen: goggles renderer did not start");
+    if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
     KP_LOGI("screen: goggles output surface %dx%d ready", gw, gh);
   }
 
-  // Draw the picture already uploaded to _gl this present onto the goggles surface too: the whole picture, 4:3, no
-  // menu preview. One eglSwapBuffers hands one frame to the encoder. Called right after the display present().
+  // Draw the current picture onto the goggles surface too: the whole picture, 4:3, no menu preview, on the goggles'
+  // own context. One eglSwapBuffers hands one frame to the encoder. Called right after the display present().
   void present_goggles() {
-    if (_g_surf == EGL_NO_SURFACE) return;
-    if (!eglMakeCurrent(_dpy, _g_surf, _g_surf, _ctx)) {
-      KP_LOGE("screen: goggles surface lost (0x%x)", eglGetError());
-      eglDestroySurface(_dpy, _g_surf);
-      _g_surf = EGL_NO_SURFACE;
-      if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
-      if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
+    if (_g_surf == EGL_NO_SURFACE || !_g_gl_ready || _last.empty()) return;
+    if (!eglMakeCurrent(_dpy, _g_surf, _g_surf, _g_ctx)) {
+      KP_LOGE("screen: goggles make-current failed (0x%x); dropping", eglGetError());
+      drop_goggles();
       return;
     }
+    _g_gl.upload(_last.data(), _lw, _lh, 0, _lh);
     ViewOpts gv;
     gv.aspect = 4.f / 3;
     gv.fit = Fit::Fit;
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
-    _gl.draw(0, _g_w, _g_h, gv, gs);
+    _g_gl.draw(0, _g_w, _g_h, gv, gs);
     eglSwapBuffers(_dpy, _g_surf);
-    if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);  // restore the display as current
+    if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
   }
 
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
@@ -658,8 +690,7 @@ private:
       present_goggles();
     }
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
-    if (_g_surf != EGL_NO_SURFACE) { eglDestroySurface(_dpy, _g_surf); _g_surf = EGL_NO_SURFACE; }
-    if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
+    drop_goggles();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
@@ -714,9 +745,13 @@ private:
   EGLContext _ctx = EGL_NO_CONTEXT;
   EGLSurface _surf = EGL_NO_SURFACE;
   ANativeWindow *_win = nullptr;
-  EGLSurface _g_surf = EGL_NO_SURFACE;  // route 3 / goggles2: the encoder's input surface
+  EGLConfig _g_cfg = nullptr;            // route 3 / goggles2: recordable config for the encoder surface
+  EGLContext _g_ctx = EGL_NO_CONTEXT;    // its own context (the display config is not recordable)
+  EGLSurface _g_surf = EGL_NO_SURFACE;   // the encoder's input surface
   ANativeWindow *_g_win = nullptr;
   int _g_w = 0, _g_h = 0;
+  VideoRenderer _g_gl;                   // its own renderer (GL objects belong to one context)
+  bool _g_gl_ready = false;
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
