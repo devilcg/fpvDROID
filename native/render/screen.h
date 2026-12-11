@@ -500,8 +500,11 @@ private:
     eglSwapInterval(_dpy, 0);
     _g_gl_ready = _g_gl.init();
     if (!_g_gl_ready) KP_LOGE("screen: goggles renderer did not start");
+    EGLint sw = 0, sh = 0;
+    eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &sw);
+    eglQuerySurface(_dpy, _g_surf, EGL_HEIGHT, &sh);
     if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
-    KP_LOGI("screen: goggles output surface %dx%d ready", gw, gh);
+    KP_LOGI("screen: goggles output surface asked %dx%d, EGL reports %dx%d", gw, gh, sw, sh);
   }
 
   // Draw the current picture onto the goggles surface too: the whole picture, 4:3, no menu preview, on the goggles'
