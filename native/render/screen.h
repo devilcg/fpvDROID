@@ -520,7 +520,11 @@ private:
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
-    _g_gl.draw(0, _g_w, _g_h, gv, gs);
+    // the real surface size, not the asked-for 1280x720: a mismatch pushes the picture off-centre
+    EGLint gw = _g_w, gh = _g_h;
+    eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &gw);
+    eglQuerySurface(_dpy, _g_surf, EGL_HEIGHT, &gh);
+    _g_gl.draw(0, gw, gh, gv, gs);
     eglSwapBuffers(_dpy, _g_surf);
     if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
   }
