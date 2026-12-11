@@ -250,6 +250,30 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     }
   }
 
+  // Calm (fpvDROID "Smooth lines", line_separator calm_colour): the picture's colours change slowly, its snow does
+  // not, so smooth U/V along the line (box) and down the field (IIR with the row above). Reduces colour speckle.
+  {
+    const int hw = std::max(2, (int)std::lround(2.0e-6 * fsd));  // ~cells of a few pixels
+    std::vector<float> tu(W), tv(W);
+    std::vector<float> pu(W, 0.f), pv(W, 0.f); bool havePrev = false;
+    for (int r = 0; r < R; r++) {
+      auto &u = U[r]; auto &v = V[r];
+      // horizontal box (running sum)
+      float au = 0, av = 0; int lo = 0, hi = -1;
+      for (int x = 0; x < W; x++) { int nlo = std::max(0, x - hw), nhi = std::min(W - 1, x + hw);
+        while (hi < nhi) { hi++; au += u[hi]; av += v[hi]; }
+        while (lo < nlo) { au -= u[lo]; av -= v[lo]; lo++; }
+        float k = 1.f / (hi - lo + 1); tu[x] = au * k; tv[x] = av * k; }
+      // vertical IIR with the row above (half share)
+      for (int x = 0; x < W; x++) {
+        float nu = tu[x], nv = tv[x];
+        if (havePrev) { nu = 0.5f * (nu + pu[x]); nv = 0.5f * (nv + pv[x]); }
+        u[x] = nu; v[x] = nv; pu[x] = nu; pv[x] = nv;
+      }
+      havePrev = true;
+    }
+  }
+
   // normalise luma, render (resample W -> width). U/V signs and gain from the offline match to fpvDROID.
   std::vector<float> flat; flat.reserve((size_t)R * W);
   for (auto &row : Yl) for (float v : row) flat.push_back(v);
