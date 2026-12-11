@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// route 3 / goggles2: starts and stops the DJI Goggles 2 output. Finds the goggles on USB, asks for permission if
-// it has none yet, then runs a GogglesSink — which encodes the native SDR picture (drawn into the encoder's input
-// surface) and sends it to the goggles in Virtual Flight. Started on resume, stopped when the app goes away.
+// route 3 / goggles2: starts and stops the DJI Goggles 2 output. Watches USB; when the goggles are plugged in it
+// asks for permission if needed, then runs a GogglesSink — which encodes the native SDR picture (drawn into the
+// encoder's input surface) and sends it to the goggles in Virtual Flight. Status also goes to logcat (tag fpvGoggles).
 package com.fpvdroid.app
 
 import android.annotation.SuppressLint
@@ -14,9 +14,10 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.fpvdroid.goggles.GogglesSink
 
-class GogglesOutput(private val ctx: Context, private val log: (String) -> Unit) {
+class GogglesOutput(private val ctx: Context, private val appLog: (String) -> Unit) {
     private val usb = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
     private val permAction = "com.fpvdroid.app.USB_PERMISSION_GOGGLES"
     private val ui = Handler(Looper.getMainLooper())
@@ -24,9 +25,33 @@ class GogglesOutput(private val ctx: Context, private val log: (String) -> Unit)
     private var started = false
     private var askedFor: String? = null    // the device a permission request is out for (no second dialog)
 
+    private fun say(s: String) {
+        Log.i("fpvGoggles", s)
+        appLog(s)
+    }
+
     private val permReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == permAction) { askedFor = null; tryStart() }
+            if (i?.action == permAction) {
+                askedFor = null
+                say("USB permission result for the goggles; trying to start.")
+                tryStart()
+            }
+        }
+    }
+
+    // Plugging the goggles in while the app is already running does not re-run onResume, so watch USB directly.
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            when (i?.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> { say("USB device attached."); tryStart() }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    if (GogglesSink.djiDevices(usb).isEmpty()) {
+                        say("Goggles unplugged; stopping output.")
+                        sink?.stop(); sink = null
+                    }
+                }
+            }
         }
     }
 
@@ -34,17 +59,28 @@ class GogglesOutput(private val ctx: Context, private val log: (String) -> Unit)
     fun start() {
         if (!started) {
             started = true
-            if (Build.VERSION.SDK_INT >= 33)
+            val attach = IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(usbReceiver, attach, Context.RECEIVER_EXPORTED)
                 ctx.registerReceiver(permReceiver, IntentFilter(permAction), Context.RECEIVER_NOT_EXPORTED)
-            else
+            } else {
+                ctx.registerReceiver(usbReceiver, attach)
                 ctx.registerReceiver(permReceiver, IntentFilter(permAction))
+            }
+            say("Goggles output watching USB.")
         }
         tryStart()
     }
 
     private fun tryStart() {
         if (!started || sink != null) return
-        val d = GogglesSink.djiDevices(usb).firstOrNull() ?: return   // no goggles plugged in: nothing to do
+        val all = GogglesSink.djiDevices(usb)
+        if (all.isEmpty()) { say("No DJI goggles on USB yet."); return }
+        val d = all.first()
+        say("Found DJI goggles ${"%04x:%04x".format(d.vendorId, d.productId)} ${d.deviceName}; permission=${usb.hasPermission(d)}.")
         if (!usb.hasPermission(d)) {
             if (askedFor == d.deviceName) return
             askedFor = d.deviceName
@@ -53,23 +89,24 @@ class GogglesOutput(private val ctx: Context, private val log: (String) -> Unit)
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             usb.requestPermission(d, pi)
-            log("Goggles 2 found on USB; asking for permission.")
+            say("Asked for USB permission for the goggles.")
             return
         }
         try {
-            val s = GogglesSink(usb, d, log) { why -> ui.post { log("Goggles output stopped: $why"); sink = null } }
+            val s = GogglesSink(usb, d, ::say) { why -> ui.post { say("Goggles output stopped: $why"); sink = null } }
             s.start()
             sink = s
-            log("Goggles 2 output started.")
+            say("Goggles output started.")
         } catch (e: Exception) {
-            log("Goggles output could not start: ${e.message}")
+            say("Goggles output could not start: ${e.message}")
         }
     }
 
     fun stop() {
         if (!started) return
         started = false
-        try { ctx.unregisterReceiver(permReceiver) } catch (e: IllegalArgumentException) { /* not registered */ }
+        try { ctx.unregisterReceiver(usbReceiver) } catch (e: IllegalArgumentException) { }
+        try { ctx.unregisterReceiver(permReceiver) } catch (e: IllegalArgumentException) { }
         sink?.stop()
         sink = null
         askedFor = null
