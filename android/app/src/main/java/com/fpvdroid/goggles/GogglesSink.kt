@@ -11,11 +11,13 @@ import java.util.function.Supplier
 class GogglesSink(
     usb: UsbManager,
     device: UsbDevice,
+    private val width: Int,
+    private val height: Int,
     private val log: (String) -> Unit,
     private val onStopped: (String) -> Unit,
 ) {
     companion object {
-        const val WIDTH = 1280   // DJI Goggles 2 Virtual Flight
+        const val WIDTH = 1280   // DJI Goggles 2 Virtual Flight default
         const val HEIGHT = 720
         const val FPS = 30
 
@@ -26,8 +28,8 @@ class GogglesSink(
 
     private val link = GogglesLink(usb, device)
     private val bridge = Bridge(
-        link, WIDTH, HEIGHT, FPS, 0,
-        Supplier<VideoEncoder.Source> { NativeSurfaceSource(WIDTH, HEIGHT) },
+        link, width, height, FPS, 0,
+        Supplier<VideoEncoder.Source> { NativeSurfaceSource(width, height) },
         object : Bridge.Listener {
             override fun status(line: String) = log(line)
             override fun connected(goggles: String) = log("Goggles connected: $goggles")

@@ -670,6 +670,13 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 s.gogglesOutFit = gFitCode[i]
                 on.onGogglesOut()
             }.sized(dpi(216f))))
+        p.addView(divider(context))
+        p.addView(SettingRow(context, "Goggles resolution",
+            "The size sent to the goggles. 720p is safest; if the picture does not fill, try another",
+            Segmented(context, Settings.GOGGLES_SIZES.map { it.first }, s.gogglesOutSize) { i ->
+                s.gogglesOutSize = i
+                on.onGogglesOut()
+            }.sized(dpi(240f))))
         return p
     }
 

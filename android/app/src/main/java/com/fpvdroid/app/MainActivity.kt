@@ -221,6 +221,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** route 3 / goggles2: start or stop the DJI Goggles 2 output per the setting, and push its fit to the renderer. */
     private fun applyGogglesOut() {
+        val (gw, gh) = Settings.gogglesSize(settings.gogglesOutSize)
+        gogglesOut.setSize(gw, gh)
         if (settings.gogglesOut) gogglesOut.start() else gogglesOut.stop()
         engine.setGogglesView(settings.aspect, settings.gogglesOutFit)
     }
