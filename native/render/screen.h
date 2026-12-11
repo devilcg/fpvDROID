@@ -10,6 +10,7 @@
 // it gives any (display_timing.h).
 #pragma once
 #include <EGL/egl.h>
+#include <GLES3/gl3.h>   // glReadPixels for the goggles centre-probe
 #ifndef EGL_RECORDABLE_ANDROID
 #define EGL_RECORDABLE_ANDROID 0x3142   // from <EGL/eglext.h>: a surface the video encoder can record
 #endif
@@ -528,6 +529,19 @@ private:
     eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &gw);
     eglQuerySurface(_dpy, _g_surf, EGL_HEIGHT, &gh);
     _g_gl.draw(0, gw, gh, gv, gs);
+    // One-shot probe: read the centre row back and report which columns actually hold the picture.
+    // Tells us exactly where the picture sits in the encoder frame (left-aligned vs centred).
+    if (_g_probe < 3 && gw > 0 && gh > 0) {
+      std::vector<uint8_t> row(static_cast<size_t>(gw) * 4, 0);
+      glReadPixels(0, gh / 2, gw, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+      int lo = -1, hi = -1;
+      for (int x = 0; x < gw; x++) {
+        const int lum = row[x * 4] + row[x * 4 + 1] + row[x * 4 + 2];
+        if (lum > 24) { if (lo < 0) lo = x; hi = x; }
+      }
+      KP_LOGI("screen: goggles probe src=%dx%d frame=%dx%d picture cols %d..%d (centre row)", _lw, _lh, gw, gh, lo, hi);
+      _g_probe++;
+    }
     eglSwapBuffers(_dpy, _g_surf);
     if (_surf != EGL_NO_SURFACE && _ctx != EGL_NO_CONTEXT) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
   }
@@ -759,6 +773,7 @@ private:
   int _g_w = 0, _g_h = 0;
   VideoRenderer _g_gl;                   // its own renderer (GL objects belong to one context)
   bool _g_gl_ready = false;
+  int _g_probe = 0;                      // goggles centre-probe: log the first few frames only
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
