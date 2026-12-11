@@ -132,6 +132,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   static thread_local long fcount = 0; fcount++;
   const bool recheck = (cpol == 0) || (fcount % 64 == 0);
   std::vector<std::vector<float>> best_rows; float best_coh = -2.f; int best_sign = cpol ? cpol : 1;
+  std::vector<int> best_starts; double best_period = 0;
   std::vector<float> ss(ndd);
   for (int p = 0; p < 2; p++) {
     float sg = p ? -1.f : 1.f;
@@ -187,12 +188,73 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
       double sa = 0, sb = 0, sab = 0; for (int x = 0; x < Wout; x++) { double da = A[x] - ma, db = B[x] - mb; sa += da * da; sb += db * db; sab += da * db; }
       if (sa > 1e-9 && sb > 1e-9) { coh += sab / std::sqrt(sa * sb); cnt++; } }
     float coherence = cnt ? (float)(coh / cnt) : 0.f;
-    if (coherence > best_coh) { best_coh = coherence; best_rows = std::move(rows); best_sign = (int)sg; }
+    if (coherence > best_coh) { best_coh = coherence; best_rows = std::move(rows); best_sign = (int)sg; best_starts = starts; best_period = period; }
   }
   if (best_rows.empty()) { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); return; }
   cpol = best_sign;
 
-  std::vector<std::vector<float>> &rows = best_rows;
+  // --- vertical sync detection (robust: sliding fraction of samples at sync level) ---
+  // The vertical sync is ~2.5 lines of broad pulses: the signal sits at the sync tip far more than in a normal
+  // line (one 4.7us hsync). A sliding ~2-line window of "below sync-ish level" fraction peaks there -> field start.
+  std::vector<int> fstarts;
+  {
+    float sg = (float)best_sign;
+    // levels from the sync signal
+    std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
+    float tip = percentile(st.data(), ndd, 1.0), blank = percentile(st.data(), ndd, 55.0);
+    float depth = blank - tip; if (depth < 0.02f) depth = 0.02f;
+    float thr_v = tip + 0.35f * depth;
+    double spl = best_period > 0 ? best_period : fsd / 15625.0;
+    int win = (int)(2.1 * spl);                 // ~2 lines
+    if (win < 8) win = 8;
+    // sliding count of below-thr_v samples
+    std::vector<float> frac(ndd, 0.f);
+    int cnt = 0;
+    for (int i = 0; i < ndd; i++) {
+      if (st[i] < thr_v) cnt++;
+      if (i >= win && st[i - win] < thr_v) cnt--;
+      if (i >= win) frac[i - win / 2] = (float)cnt / win;      // centre
+    }
+    // peaks above 0.45 (vsync), min spaced ~0.5 field apart
+    double minspace = 0.4 * spl * (/*field lines*/ 300.0);
+    int last = -1 << 30;
+    for (int i = 1; i < ndd - 1; i++) {
+      if (frac[i] > 0.45f && frac[i] >= frac[i - 1] && frac[i] > frac[i + 1] && i - last > (int)minspace) {
+        fstarts.push_back(i); last = i;
+      }
+    }
+  }
+
+  // Align the frame to the detected field start: skip the vertical-blanking lines after the vsync, then take the
+  // field's active lines in order. This locks the picture vertically (no roll, no top VBI jitter band).
+  std::vector<std::vector<float>> aligned;
+  if (!fstarts.empty() && !best_starts.empty() && best_period > 0) {
+    float sg = (float)best_sign; double spl = best_period;
+    bool pal = (fsd / spl) < 15680.0;
+    int vbi = pal ? 18 : 15;            // lines from the vsync centre to the first active line
+    int active_n = pal ? 288 : 240;
+    double active_sample = fstarts[0] + vbi * spl;
+    size_t li0 = 0; while (li0 < best_starts.size() && best_starts[li0] < active_sample) li0++;
+    std::vector<float> sh;
+    for (size_t li = li0; li < best_starts.size() && (int)sh.size() < active_n; li++) { int s0 = best_starts[li]; if (s0 + a1 > ndd) break;
+      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) { float v = sg * sync[i]; if (v < tip) tip = v; }
+      double a = 0; int m = bp1 - bp0; for (int i = s0 + bp0; i < s0 + bp1; i++) a += sg * sync[i]; sh.push_back((float)(a / (m > 0 ? m : 1)) - tip); }
+    float msh = sh.empty() ? 1.f : medianf(sh.data(), (int)sh.size());
+    std::vector<float> lastgood;
+    for (size_t li = li0; li < best_starts.size() && (int)aligned.size() < active_n; li++) { int s0 = best_starts[li]; if (s0 + a1 > ndd) break;
+      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) { float v = sg * sync[i]; if (v < tip) tip = v; }
+      int m = bp1 - bp0; double pa = 0; for (int i = s0 + bp0; i < s0 + bp1; i++) pa += sg * sync[i]; float hgt = (float)(pa / (m > 0 ? m : 1)) - tip;
+      if (hgt >= 0.5f * msh && hgt <= 1.7f * msh) {
+        double ba = 0; for (int i = s0 + bp0; i < s0 + bp1; i++) ba += sg * luma[i]; float black = (float)(ba / (m > 0 ? m : 1));
+        std::vector<float> row(Wout);
+        for (int x = 0; x < Wout; x++) { double fx = (double)x * (W - 1) / (Wout - 1); int xi = (int)fx; double fr = fx - xi; int xi2 = xi < W - 1 ? xi + 1 : xi;
+          row[x] = sg * (luma[s0 + a0 + xi] * (1 - fr) + luma[s0 + a0 + xi2] * fr) - black; }
+        lastgood = row; aligned.push_back(std::move(row));
+      } else if (!lastgood.empty()) aligned.push_back(lastgood);
+    }
+  }
+
+  std::vector<std::vector<float>> &rows = aligned.empty() ? best_rows : aligned;
   std::vector<float> flat; flat.reserve(rows.size() * Wout);
   for (auto &r : rows) for (float v : r) flat.push_back(v);
   float blk = percentile(flat.data(), (int)flat.size(), 4.0), wht = percentile(flat.data(), (int)flat.size(), 99.0);
