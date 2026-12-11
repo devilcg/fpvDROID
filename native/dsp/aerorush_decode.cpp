@@ -90,7 +90,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
 
   // filter cutoffs must stay below Nyquist: at the 8812BU's low stream rates (2.5-5 MS/s) the video band
   // is only ~fs/2, so cap every cutoff and drop colour (its subcarrier is above Nyquist) -> mono picture.
-  const double fc_cvbs = fmin(4.2e6, 0.45 * fs), fc_luma = fmin(3.2e6, 0.45 * fs);
+  const double fc_cvbs = fmin(6.0e6, 0.45 * fs), fc_luma = fmin(5.0e6, 0.45 * fs);
   std::vector<float> hlp; make_lowpass(hlp, 31, fs, fc_cvbs);
   std::vector<float> cvbs; fir(d.data(), nd, hlp.data(), 31, cvbs);
   std::vector<float> hs; make_lowpass(hs, 31, fs, 0.3e6);
@@ -136,12 +136,19 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     std::vector<int> starts; int first = -1;
     for (int i = 1; i < nd; i++) if (!(sp[i - 1] < pthr) && (sp[i] < pthr)) { first = i; break; }
     if (first < 0) continue;
-    starts.push_back(first); double pos = first, win = 0.12 * spl;
-    while (pos + spl < nd) {
-      double pred = pos + spl; int bi = (int)std::lround(pred); double bd = 1e18;
+    // 2nd-order sync PLL: tracks both phase (line start) and period (spl). Phase smoothing kills the
+    // per-line jitter that makes edges ragged; period tracking kills the slow horizontal wave that a
+    // fixed-period loop leaves when the true line rate differs slightly from the measured one.
+    starts.push_back(first); double pos = first, period = spl, win = 0.12 * spl;
+    const double alpha = 0.30, beta = 0.015;
+    while (pos + period < nd) {
+      double pred = pos + period; int bi = -1; double bd = 1e18;
       for (int i = (int)(pred - win); i <= (int)(pred + win); i++)
         if (i > 0 && i < nd && !(sp[i - 1] < pthr) && (sp[i] < pthr) && std::fabs(i - pred) < bd) { bd = std::fabs(i - pred); bi = i; }
-      starts.push_back(bi); pos = bi;
+      if (bi >= 0) { double err = bi - pred; pos = pred + alpha * err; period += beta * err;
+        if (period < gmin) period = gmin; if (period > gmax) period = gmax; }
+      else pos = pred;
+      starts.push_back((int)std::lround(pos));
     }
 
     // per-line sync height -> median gate
