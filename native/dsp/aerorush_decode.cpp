@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <cstdlib>
+#include <cstdio>
 // AERORUSH decoder. Clean-room FM/analog decode of the discriminator output, with PAL/NTSC colour.
 // Pipeline: buffer ~1 field -> FM-click clip -> decimate to a colour-capable rate -> luma/chroma/sync
 // split -> dual-polarity sync lock (2nd-order PLL) -> vertical-sync field alignment (technique borrowed
@@ -106,10 +108,11 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   if (W <= 1) { emit_blank(); return; }
   const int Wout = width;
 
-  // Dual-polarity sync lock; keep the sign whose luma field is more vertically coherent. The winning sign is stable
-  // for a given link, so cache it and re-probe both polarities only every ~30 frames -> half the sync/PLL work.
+  // Polarity + line lock. Sync is the extreme, flat-tipped excursion, so the correct polarity is the sign whose
+  // falling-edge PLL locks almost every line (regular line-rate pulses); the wrong sign thresholds picture content
+  // and coasts often. Pick the sign with the higher lock rate, then keep its continuous PLL starts (pal.cpp style).
   static thread_local int cached_sign = 0; static thread_local int since_probe = 0;
-  int best_sign = 1; float best_coh = -2.f; std::vector<int> best_starts; double best_period = 0;
+  int best_sign = 0; float best_rate = -1.f; std::vector<int> best_starts; double best_period = 0;
   std::vector<float> ss(ndd);
   int p_lo = 0, p_hi = 2;
   if (cached_sign != 0 && ++since_probe < 30) { p_lo = (cached_sign > 0) ? 0 : 1; p_hi = p_lo + 1; }
@@ -126,41 +129,29 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     int first = -1; for (int i = 1; i < ndd; i++) if (!(ss[i - 1] < pthr) && (ss[i] < pthr)) { first = i; break; }
     if (first < 0) continue;
     std::vector<int> starts; starts.push_back(first);
-    double pos = first, period = spl, win = 0.10 * spl; const double alpha = 0.22, beta = 0.006;
+    double pos = first, period = spl, win = 0.10 * spl; const double alpha = 0.3, beta = 0.01;
+    int locks = 0, total = 0;
     while (pos + period < ndd) {
       double pred = pos + period; int bi = -1; double bd = 1e18;
       for (int i = (int)(pred - win); i <= (int)(pred + win); i++)
         if (i > 0 && i < ndd && !(ss[i - 1] < pthr) && (ss[i] < pthr) && std::fabs(i - pred) < bd) { bd = std::fabs(i - pred); bi = i; }
-      if (bi >= 0) { double err = bi - pred; pos = pred + alpha * err; period += beta * err; if (period < gmin) period = gmin; if (period > gmax) period = gmax; }
+      total++;
+      if (bi >= 0) { locks++; double err = bi - pred; pos = pred + alpha * err; period += beta * err; if (period < gmin) period = gmin; if (period > gmax) period = gmax; }
       else pos = pred;
       starts.push_back((int)std::lround(pos));
     }
-    std::vector<std::vector<float>> rows; std::vector<float> last; std::vector<float> sh;
-    for (size_t li = 0; li < starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > ndd || s0 < 0) continue;
-      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) { float v = sgn * sync[i]; if (v < tip) tip = v; }
-      sh.push_back(meanwin(ss, s0 + bp0, s0 + bp1) - tip); }
-    float msh = sh.empty() ? 1.f : medianf(sh.data(), (int)sh.size());
-    for (size_t li = 0; li < starts.size(); li++) { int s0 = starts[li]; if (s0 + a1 > ndd || s0 < 0) continue;
-      float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) { float v = sgn * sync[i]; if (v < tip) tip = v; }
-      float hgt = meanwin(ss, s0 + bp0, s0 + bp1) - tip;
-      if (hgt >= 0.5f * msh && hgt <= 1.7f * msh) { float black = sgn * meanwin(luma, s0 + bp0, s0 + bp1);
-        std::vector<float> row(Wout);
-        for (int x = 0; x < Wout; x++) { int xi = (int)((double)x * (W - 1) / (Wout - 1)); row[x] = sgn * luma[s0 + a0 + xi] - black; }
-        last = row; rows.push_back(std::move(row)); } else if (!last.empty()) rows.push_back(last); }
-    if (rows.empty()) continue;
-    double coh = 0; int cnt = 0;
-    for (size_t r = 1; r < rows.size(); r++) { const auto &Aa = rows[r - 1], &Bb = rows[r];
-      double ma = 0, mb = 0; for (int x = 0; x < Wout; x++) { ma += Aa[x]; mb += Bb[x]; } ma /= Wout; mb /= Wout;
-      double sa = 0, sb = 0, sab = 0; for (int x = 0; x < Wout; x++) { double da = Aa[x] - ma, db = Bb[x] - mb; sa += da * da; sb += db * db; sab += da * db; }
-      if (sa > 1e-9 && sb > 1e-9) { coh += sab / std::sqrt(sa * sb); cnt++; } }
-    float coherence = cnt ? (float)(coh / cnt) : 0.f;
-    if (coherence > best_coh) { best_coh = coherence; best_sign = (int)sgn; best_starts = starts; best_period = period; }
+    float rate = total ? (float)locks / total : 0.f;
+    if (rate > best_rate) { best_rate = rate; best_sign = (int)sgn; best_starts = starts; best_period = period; }
   }
-  if (best_starts.empty() || best_period <= 0) { emit_blank(); return; }
+  if (best_sign == 0 || best_starts.empty() || best_period <= 0) { emit_blank(); return; }
   cached_sign = best_sign;
   const float sg = (float)best_sign;
   const double spl = best_period;
   const bool pal = (fsd / spl) < 15680.0;
+  // Output at the standard frame height for the detected system (the caller passes a default; the display adapts to
+  // Frame::height): PAL 576, NTSC 484. Keeps PAL from being squashed into an NTSC-tall buffer.
+  const int oh = pal ? 576 : 484;
+  if (oh != height) scratch.assign((size_t)width * oh * 4, 0);
 
   // subcarrier phase table, for the colour demod
   const double fsc = pal ? 4433618.75 : 3579545.0;
@@ -180,70 +171,102 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   float syncdepth; { std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
     syncdepth = percentile(st.data(), ndd, 55.0) - percentile(st.data(), ndd, 1.0); if (syncdepth < 0.02f) syncdepth = 0.02f; }
 
-  // Build the field's active lines (vsync-aligned when found); decode PAL/NTSC colour per line (delay-line).
-  const int box = std::max(4, (int)std::lround(1.0e-6 * fsd));
+  // Build the field's active lines (vsync-aligned when found). Colour by a 3-line comb (technique borrowed from
+  // fpvDROID's line_separator.h, GPL-2.0, attributed) with a per-line PAL burst reference (burst_lock.cpp): the comb
+  // separates luma and chroma across brightness-matched neighbour lines (PAL: two away), which removes the cross
+  // colour the simple delay line leaves and yields rich, correct colour. Verified offline against fpvDROID's own
+  // decoder output on the recorded signal.
+  const int box = std::max(3, (int)std::lround(0.7e-6 * fsd));   // U/V bandwidth ~1.3 MHz
   const int vbi = pal ? 18 : 15, active_n = pal ? 288 : 240;
-  std::vector<std::vector<float>> Yr, Ur, Vr;
-  std::vector<Cf> prevc(W, Cf(0, 0)); bool prevok = false;
-  std::vector<Cf> cb(W), cbf(W);
-  // Use the continuous whole-buffer PLL starts (best_starts) directly, from the field's first active line
-  // (vsync-aligned when found) -- exactly as the proven offline decoder (pal.cpp) walks its st[]. A separate
-  // re-locked PLL drifts from these and gave colour bands; the continuous lock stays phase-true across the field.
+  const double wsc = 2.0 * M_PI * fsc / fsd;
   double as = (fstart >= 0) ? fstart + vbi * spl : (double)best_starts[0];
   size_t startIdx = 0; while (startIdx < best_starts.size() && best_starts[startIdx] < as) startIdx++;
-  for (size_t li = startIdx; li < best_starts.size() && (int)Yr.size() < active_n; li++) {
+
+  // Per-line arrays on the native grid [W]: brightness below band (yl), colour on the burst reference (qr/qi).
+  std::vector<std::vector<float>> Yl, Qr, Qi;
+  Yl.reserve(active_n); Qr.reserve(active_n); Qi.reserve(active_n);
+  // PAL burst-reference tracker (fpvDROID burst_lock.cpp): follow the subcarrier phase; the burst's +-45 deg swing
+  // gives each line's V switch; a V-switched line's colour band is mirrored so every line's colour agrees.
+  double ref_phase = 0, ref_dphi = 0; long ref_last = -1; long lineno = 0;
+  std::vector<Cf> cb(W), cbf(W);
+  for (size_t li = startIdx; li < best_starts.size() && (int)Yl.size() < active_n; li++, lineno++) {
     int s0 = best_starts[li];
     if (s0 < 0 || s0 + a1 > ndd) break;
     float black = sg * meanwin(luma, s0 + bp0, s0 + bp1);
-    float br = 0, bi = 0; for (int i = s0 + bq0; i < s0 + bq1; i++) { float c = sg * chroma[i]; br += c * cosT[i]; bi += -c * sinT[i]; }
+    // burst phasor against the free-running oscillator
+    float br = 0, bi = 0; for (int i = s0 + bq0; i < s0 + bq1; i++) { float c = sg * comp[i]; br += c * cosT[i]; bi += -c * sinT[i]; }
     int bn = bq1 - bq0; if (bn > 0) { br /= bn; bi /= bn; }
-    float bamp = std::sqrt(br * br + bi * bi), bph = std::atan2(bi, br);
-    bool colour = bamp > 0.01f * syncdepth;
-    Cf rot = std::polar(1.0f, -bph);
-    for (int x = 0; x < W; x++) { int i = s0 + a0 + x; float c = sg * chroma[i]; cb[x] = Cf(c * cosT[i], -c * sinT[i]); }
-    // Box low-pass of the complex chroma via a running sum: O(W) instead of O(W*box).
+    double bph = std::atan2((double)bi, (double)br);
+    double pred = (ref_last < 0) ? bph : ref_phase + ref_dphi * (lineno - ref_last);
+    double e = std::remainder(bph - pred, 2.0 * M_PI);
+    bool pal_v = false;
+    if (pal) { pal_v = e > 0; e += pal_v ? -M_PI / 4 : M_PI / 4; ref_phase = pred + e; }
+    else ref_phase = pred + 0.2 * e;
+    ref_dphi += 0.01 * e / std::max(1L, lineno - ref_last);
+    ref_phase = std::remainder(ref_phase, 2.0 * M_PI); ref_last = lineno;
+    Cf rot = std::polar(1.0f, (float)-ref_phase);
+    // demod colour along the line onto the reference; mirror a V-switched line so colours agree
+    for (int x = 0; x < W; x++) { int i = s0 + a0 + x; float c = sg * comp[i]; Cf q(c * cosT[i], -c * sinT[i]); Cf cc = q * rot; if (pal_v) cc = std::conj(cc); cb[x] = cc; }
+    // box low-pass the colour band (running sum, O(W))
     { int h2 = box / 2; Cf run(0, 0); int cnt0 = std::min(h2, W - 1) + 1; for (int j = 0; j < cnt0; j++) run += cb[j];
       int lo = 0, hi = cnt0 - 1;
       for (int x = 0; x < W; x++) { int nlo = x - h2, nhi = x + h2;
         while (hi < nhi && hi + 1 < W) { run += cb[++hi]; }
         while (lo < nlo) { run -= cb[lo++]; }
         cbf[x] = run / (float)(hi - lo + 1); } }
-    // PAL switch: the delay-line diff yields V with a sign that alternates every line (cc.imag-pc.imag = -V_n).
-    // Left uncorrected it paints constant colour as red/green scanlines, so flip it back by output-row parity.
-    float vpar = (Yr.size() & 1) ? -1.f : 1.f;
-    std::vector<float> Y(Wout), U(Wout), V(Wout);
-    for (int ox = 0; ox < Wout; ox++) {
-      double fx = (double)ox * (W - 1) / (Wout - 1); int xi = (int)fx;
-      Cf cc = cbf[xi] * rot;
-      Cf pc = (prevok ? prevc[xi] : cc);
-      Y[ox] = sg * luma[s0 + a0 + xi] - black;
-      U[ox] = colour ? (cc.real() + pc.real()) * 0.6f : 0.f;          // PAL delay line: sum -> U
-      V[ox] = colour ? (cc.imag() - pc.imag()) * 0.6f * vpar : 0.f;   //                 diff -> V (switch corrected)
-    }
-    for (int x = 0; x < W; x++) prevc[x] = cbf[x] * rot;
-    prevok = colour;
-    Yr.push_back(std::move(Y)); Ur.push_back(std::move(U)); Vr.push_back(std::move(V));
+    std::vector<float> yy(W), qr(W), qi(W);
+    for (int x = 0; x < W; x++) { yy[x] = sg * luma[s0 + a0 + x] - black; qr[x] = cbf[x].real(); qi[x] = cbf[x].imag(); }
+    Yl.push_back(std::move(yy)); Qr.push_back(std::move(qr)); Qi.push_back(std::move(qi));
   }
-  if (Yr.empty()) { emit_blank(); return; }
+  const int R = (int)Yl.size();
+  if (R == 0) { emit_blank(); return; }
 
-  std::vector<float> flat; flat.reserve(Yr.size() * Wout);
-  for (auto &r : Yr) for (float v : r) flat.push_back(v);
+  // 3-line comb (fpvDROID separate()): combine colour with the lines +/-lag where brightness matches; keep the
+  // neighbour whose colour band is nearer; luma stays yl (brightness below the band).
+  const int lag = pal ? 2 : 1; const float kFull = 0.10f, kNone = 0.30f, kNear2 = 0.03f * 0.03f;
+  std::vector<std::vector<float>> U(R), V(R);
+  for (int r = 0; r < R; r++) {
+    U[r].assign(W, 0.f); V[r].assign(W, 0.f);
+    const bool hU = (r - lag >= 0), hD = (r + lag < R);
+    const auto &qr = Qr[r], &qi = Qi[r], &yl = Yl[r];
+    const auto &uyl = hU ? Yl[r - lag] : yl, &uqr = hU ? Qr[r - lag] : qr, &uqi = hU ? Qi[r - lag] : qi;
+    const auto &dyl = hD ? Yl[r + lag] : yl, &dqr = hD ? Qr[r + lag] : qr, &dqi = hD ? Qi[r + lag] : qi;
+    for (int x = 0; x < W; x++) {
+      float l = yl[x], cr = qr[x], ci = qi[x];
+      float wu = hU ? std::min(std::max((kNone - std::fabs(l - uyl[x])) / (kNone - kFull), 0.f), 1.f) : 0.f;
+      float wd = hD ? std::min(std::max((kNone - std::fabs(l - dyl[x])) / (kNone - kFull), 0.f), 1.f) : 0.f;
+      float m = std::max(wu, wd);
+      float ur = uqr[x], ui = uqi[x], dr = dqr[x], di = dqi[x];
+      float eu = std::min((cr - ur) * (cr - ur) + (ci - ui) * (ci - ui), (cr + ur) * (cr + ur) + (ci + ui) * (ci + ui));
+      float ed = std::min((cr - dr) * (cr - dr) + (ci - di) * (ci - di), (cr + dr) * (cr + dr) + (ci + di) * (ci + di));
+      float pu = wu * (ed + kNear2), pd = wd * (eu + kNear2), ws = 1.f / std::max(pu + pd, 1e-12f);
+      float nr = (pu * ur + pd * dr) * ws, ni = (pu * ui + pd * di) * ws;
+      float hr = cr - 0.5f * m * (cr - nr), hi = ci - 0.5f * m * (ci - ni);
+      U[r][x] = hr * m; V[r][x] = hi * m;
+    }
+  }
+
+  // normalise luma, render (resample W -> width). U/V signs and gain from the offline match to fpvDROID.
+  std::vector<float> flat; flat.reserve((size_t)R * W);
+  for (auto &row : Yl) for (float v : row) flat.push_back(v);
   float blk = percentile(flat.data(), (int)flat.size(), 4.0), wht = percentile(flat.data(), (int)flat.size(), 99.0);
   float inv = 1.f / (wht - blk + 1e-6f);
-  const int R = (int)Yr.size();
-  for (int y = 0; y < height; y++) {
-    int r = (int)((double)y * (R - 1) / (height - 1 > 0 ? height - 1 : 1)); if (r < 0) r = 0; if (r >= R) r = R - 1;
-    const auto &Y = Yr[r]; const auto &U = Ur[r]; const auto &V = Vr[r];
+  const float UVG = 2.5f;   // colour-to-U/V gain (US=VS=-1 folded in below)
+  for (int y = 0; y < oh; y++) {
+    int r = (int)((double)y * (R - 1) / (oh - 1 > 0 ? oh - 1 : 1)); if (r < 0) r = 0; if (r >= R) r = R - 1;
+    const auto &yl = Yl[r]; const auto &u = U[r]; const auto &v = V[r];
     uint8_t *dst = &scratch[(size_t)y * width * 4];
     for (int x = 0; x < width; x++) {
-      float yn = (Y[x] - blk) * inv; if (yn < 0) yn = 0; if (yn > 1) yn = 1;
-      float rf = yn + 1.140f * V[x], gf = yn - 0.395f * U[x] - 0.581f * V[x], bf = yn + 2.032f * U[x];
+      double fx = (double)x * (W - 1) / (width - 1 > 0 ? width - 1 : 1); int xi = (int)fx;
+      float yn = (yl[xi] - blk) * inv; if (yn < 0) yn = 0; if (yn > 1) yn = 1;
+      float uu = -u[xi] * UVG, vv = -v[xi] * UVG;
+      float rf = yn + 1.140f * vv, gf = yn - 0.395f * uu - 0.581f * vv, bf = yn + 2.032f * uu;
       int rr = rf < 0 ? 0 : rf > 1 ? 255 : (int)(rf * 255), gg = gf < 0 ? 0 : gf > 1 ? 255 : (int)(gf * 255), bb = bf < 0 ? 0 : bf > 1 ? 255 : (int)(bf * 255);
       dst[x * 4 + 0] = (uint8_t)rr; dst[x * 4 + 1] = (uint8_t)gg; dst[x * 4 + 2] = (uint8_t)bb; dst[x * 4 + 3] = 255;
     }
   }
   (void)t_end;
-  if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}});
+  if (sink) sink(Frame{scratch.data(), width, oh, 0, oh, LineTimes{}});
 }
 
 }  // namespace kp
