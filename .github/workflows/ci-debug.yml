@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ci-debug-${{ github.ref }}
@@ -49,3 +49,20 @@ jobs:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      # Rolling release so the APK is downloadable from a phone browser (Actions
+      # artifacts are not). Stable link:
+      #   https://github.com/<owner>/<repo>/releases/download/ci-debug/aerorush-debug.apk
+      - name: Publish rolling debug release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk aerorush-debug.apk
+          gh release delete ci-debug --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create ci-debug aerorush-debug.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "AeroRush debug (latest)" \
+            --notes "Auto-built debug APK from ${GITHUB_SHA} ($(date -u +%Y-%m-%dT%H:%MZ)). Download aerorush-debug.apk and install on the phone." \
+            --prerelease
