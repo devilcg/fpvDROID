@@ -63,7 +63,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   static thread_local std::vector<float> acc;
   if (fs <= 0) return;
   if (!din.empty()) acc.insert(acc.end(), din.begin(), din.end());
-  const size_t need = (size_t)(fs * 0.032);   // ~1.6 fields: a full field with margin after the vsync
+  const size_t need = (size_t)(fs * 0.042);  // ~2.05 fields: a full field fits after the first vsync (vertical stability)
   if (acc.size() < need || acc.size() < 4000) return;
   if (acc.size() > need * 4) acc.erase(acc.begin(), acc.end() - need * 2);
   std::vector<float> d(acc);
@@ -159,13 +159,17 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   for (int i = 0; i < ndd; i++) { double a = 2 * M_PI * fsc / fsd * i; cosT[i] = (float)std::cos(a); sinT[i] = (float)std::sin(a); }
 
   // Vertical sync: a sliding ~2-line "fraction at sync level" peaks at the field's broad pulses.
+  // Vertical sync: the field's broad pulses make a stretch where the signal sits at sync level for ~2 lines. Pick
+  // the EARLIEST such peak (not the global max), so a whole field always fits after it and the picture's vertical
+  // position stays the same frame to frame (the buffer holds ~2 fields, so an early vsync leaves a full field).
   int fstart = -1;
   { std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
     float tip = percentile(st.data(), ndd, 1.0), blank = percentile(st.data(), ndd, 55.0);
     float depth = blank - tip; if (depth < 0.02f) depth = 0.02f; float thr_v = tip + 0.35f * depth;
-    int win = (int)(2.1 * spl); if (win < 8) win = 8; int cnt = 0; float bestf = 0.45f;
+    int win = (int)(2.1 * spl); if (win < 8) win = 8; int cnt = 0;
+    const float trig = 0.55f;   // a real vertical-sync stretch sits below sync level this fraction of ~2 lines
     for (int i = 0; i < ndd; i++) { if (st[i] < thr_v) cnt++; if (i >= win && st[i - win] < thr_v) cnt--;
-      if (i >= win) { float f = (float)cnt / win; int c = i - win / 2; if (f > bestf) { bestf = f; fstart = c; } } } }
+      if (i >= win) { float f = (float)cnt / win; int c = i - win / 2; if (f > trig) { fstart = c; break; } } } }
 
   // colour killer reference
   float syncdepth; { std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
