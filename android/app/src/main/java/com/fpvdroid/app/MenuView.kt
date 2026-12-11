@@ -672,7 +672,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }.sized(dpi(216f))))
         p.addView(divider(context))
         p.addView(SettingRow(context, "Goggles resolution",
-            "The size sent to the goggles. 720p is safest; if the picture does not fill, try another",
+            "The size sent to the goggles. 1080p fills DJI Goggles 2; drop to 720p if fast motion blocks up",
             Segmented(context, Settings.GOGGLES_SIZES.map { it.first }, s.gogglesOutSize) { i ->
                 s.gogglesOutSize = i
                 on.onGogglesOut()

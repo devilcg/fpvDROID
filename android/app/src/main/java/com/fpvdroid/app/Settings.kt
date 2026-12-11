@@ -70,7 +70,7 @@ class Settings(private val prefs: SharedPreferences) {
     // route 3 / goggles2: the USB output to a DJI Goggles 2 (separate from [goggles], the phone-in-goggles stereo view)
     var gogglesOut by pref("goggles_out", true)              // send the picture to a plugged-in DJI Goggles 2
     var gogglesOutFit by pref("goggles_out_fit", FIT)        // how the picture fills the goggles: FIT / CROP (fill) / STRETCH
-    var gogglesOutSize by pref("goggles_out_size", 0)        // index into GOGGLES_SIZES: the encoded resolution sent to the goggles
+    var gogglesOutSize by pref("goggles_out_size", 1)        // index into GOGGLES_SIZES: default 1080p — the size that fills DJI Goggles 2
     // goggles: their own size, in place of scale, and the pictures lined up with their lenses (-1..1, 0 in the middle)
     var gogglesScale by pref("goggles_scale", 1f)            // SCALE_MIN..SCALE_MAX
     var eyeSpacing by pref("eye_spacing", 0f)                // pictures apart .. together: ±EYE_SHIFT_MAX of the width
@@ -148,7 +148,7 @@ class Settings(private val prefs: SharedPreferences) {
         const val STRETCH = 1
         const val CROP = 2
 
-        /** route 3 / goggles2: encoded resolutions to try — DJI Goggles 2 shows each differently (720p is the safe default). */
+        /** route 3 / goggles2: encoded resolutions — DJI Goggles 2 fills the view at 1080p (720p sits top-left; lower sizes block less in fast motion). */
         val GOGGLES_SIZES = listOf("720p" to (1280 to 720), "1080p" to (1920 to 1080), "540p" to (960 to 540), "480p" to (848 to 480))
         fun gogglesSize(index: Int): Pair<Int, Int> = GOGGLES_SIZES.getOrElse(index) { GOGGLES_SIZES[0] }.second
         const val SCALE_MIN = 0.5f
