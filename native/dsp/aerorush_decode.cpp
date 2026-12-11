@@ -72,17 +72,38 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   std::vector<float> d(din);
   std::vector<float> hlp; make_lowpass(hlp, 31, fs, 4.2e6);
   std::vector<float> cvbs; fir(d.data(), nd, hlp.data(), 31, cvbs);
-  // luma: notch 3.58MHz + LPF 3.2MHz ; sync signal: LPF 0.5/0.3MHz
-  std::vector<float> hn; make_notch(hn, 63, fs, 3579545.0, 1.1e6);
+  // sync-band signal (computed before polarity, since luma derives from cvbs)
+  std::vector<float> hs; make_lowpass(hs, 31, fs, 0.3e6);
+  std::vector<float> s; fir(cvbs.data(), nd, hs.data(), 31, s);
+
+  // auto-detect video polarity + line period: PAL (15625) / NTSC (15734), either FM sign. For each
+  // polarity, count sync falling edges spaced one line apart; take their median spacing as the period.
+  double gmin = fs / 17000.0, gmax = fs / 15000.0;  // one full line; half-line vsync pulses fall below gmin
+  std::vector<float> ss(nd);
+  int pol = 1, best = -1; double spl = fs / 15625.0;
+  for (int p = 0; p < 2; p++) {
+    float sign = p ? -1.f : 1.f;
+    for (int i = 0; i < nd; i++) ss[i] = sign * s[i];
+    float plo = percentile(ss.data(), nd, 2.0), pmed = medianf(ss.data(), nd), pthr = plo + 0.35f * (pmed - plo);
+    std::vector<float> gaps; int prev = -1;
+    for (int i = 1; i < nd; i++) if (!(ss[i - 1] < pthr) && (ss[i] < pthr)) {
+      if (prev >= 0) { int g = i - prev; if (g >= gmin && g <= gmax) gaps.push_back((float)g); }
+      prev = i;
+    }
+    if ((int)gaps.size() > best) { best = (int)gaps.size(); pol = p ? -1 : 1;
+      spl = gaps.empty() ? fs / 15625.0 : medianf(gaps.data(), (int)gaps.size()); }
+  }
+  if (pol == -1) for (int i = 0; i < nd; i++) { cvbs[i] = -cvbs[i]; s[i] = -s[i]; }
+  if (!(spl > gmin && spl < gmax)) spl = fs / 15625.0;
+  double line_hz = fs / spl, chroma = (line_hz < 15680.0) ? 4433618.75 : 3579545.0;  // PAL vs NTSC
+
+  // luma: chroma notch + LPF 3.2MHz ; sync height: LPF 0.5MHz (from possibly-negated cvbs)
+  std::vector<float> hn; make_notch(hn, 63, fs, chroma, 1.1e6);
   std::vector<float> tmp; fir(cvbs.data(), nd, hn.data(), 63, tmp);
   std::vector<float> hl2; make_lowpass(hl2, 31, fs, 3.2e6);
   std::vector<float> luma; fir(tmp.data(), nd, hl2.data(), 31, luma);
-  std::vector<float> hs; make_lowpass(hs, 31, fs, 0.3e6);
-  std::vector<float> s; fir(cvbs.data(), nd, hs.data(), 31, s);
   std::vector<float> hsm; make_lowpass(hsm, 31, fs, 0.5e6);
   std::vector<float> sm; fir(cvbs.data(), nd, hsm.data(), 31, sm);
-
-  const double spl = fs / 15734.264;
   const int sw = (int)std::lround(4.7e-6 * fs);
   const int bp0 = sw + (int)std::lround(1.5e-6 * fs), bp1 = bp0 + (int)std::lround(2.5e-6 * fs);
   const int a0 = (int)std::lround(9.4e-6 * fs), a1 = a0 + (int)std::lround(52.0e-6 * fs), W = a1 - a0;
