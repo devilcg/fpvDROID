@@ -78,21 +78,19 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   acc.clear();
   scratch.assign((size_t)width * height * 4, 0);
 
-  // match the validated offline path's post-discriminator preprocessing: FM-click clip (median +/- 6 MAD)
-  // then one-pole de-emphasis. Without it the raw discriminator stream's HF content derails sync/colour.
+  // FM-click clip only (median +/- 6 MAD): removes impulse noise without softening the picture.
+  // No de-emphasis here — it low-passes ~1 MHz and smears horizontal detail; the video LPF below is enough.
   {
     float md = medianf(d.data(), nd);
     std::vector<float> ad(nd);
     for (int i = 0; i < nd; i++) ad[i] = std::fabs(d[i] - md);
     float mad = 1.4826f * medianf(ad.data(), nd) + 1e-9f;
     for (int i = 0; i < nd; i++) { if (d[i] > md + 6 * mad) d[i] = md + 6 * mad; else if (d[i] < md - 6 * mad) d[i] = md - 6 * mad; }
-    double a = std::exp(-1.0 / (fs * 0.15e-6)), acc2 = 0;
-    for (int i = 0; i < nd; i++) { acc2 = (1 - a) * d[i] + a * acc2; d[i] = (float)acc2; }
   }
 
   // filter cutoffs must stay below Nyquist: at the 8812BU's low stream rates (2.5-5 MS/s) the video band
   // is only ~fs/2, so cap every cutoff and drop colour (its subcarrier is above Nyquist) -> mono picture.
-  const double fc_cvbs = fmin(4.2e6, 0.42 * fs), fc_luma = fmin(3.2e6, 0.42 * fs);
+  const double fc_cvbs = fmin(4.2e6, 0.45 * fs), fc_luma = fmin(3.2e6, 0.45 * fs);
   std::vector<float> hlp; make_lowpass(hlp, 31, fs, fc_cvbs);
   std::vector<float> cvbs; fir(d.data(), nd, hlp.data(), 31, cvbs);
   std::vector<float> hs; make_lowpass(hs, 31, fs, 0.3e6);
