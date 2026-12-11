@@ -29,7 +29,9 @@
 // The hsync is found by its shape, its edge to a hundredth of a bin, and its levels. In a whole line's fold too,
 // where it lies across the fold's ends, and where something dark in the picture looks like a pulse as well (less
 // deep than the sync is): the hsync is the line's best pulse and the lowest thing in it, and the dark bar, looked at
-// by itself, is not. A fold of nothing has none.
+// by itself, is not. A fold of nothing has none. And a fold that does not wrap shows a pulse only by what lies in it:
+// looked for past its ends, the hsync is found where it is; and where its edge could only be measured over a stretch
+// that begins before the fold's first bin, there is none.
 static void the_fold_finds_the_hsync() {
   const auto level = [](Fold &f, double from, double to, float v) {  // bins [from, to) at v, wrapping
     const int K = static_cast<int>(f.v.size());
@@ -50,6 +52,19 @@ static void the_fold_finds_the_hsync() {
     Fold none;
     none.shape(f.v.size(), kFs, 1, false);
     CHECK(!none.pulse(none.bins(2.5), none.bins(11.5)));
+    // (looked for from the fold's first bin to its last: only where all a pulse is first judged by lies in the fold)
+    const std::optional<FoldPulse> all = f.pulse(0, static_cast<int>(f.v.size()) - 1);
+    CHECK(all && std::fabs(all->edge - edge) < 0.01 && std::fabs(all->depth - (kBlank - kTip)) < 0.01f);
+    // As a dropout's noise leaves it now and then: down near the tip's level from its first bin, with a slight
+    // rise where the earliest pulse looked for has its front porch. That passes for a pulse by its shape. Its edge:
+    // the fold is under half way wherever that begins to look, the area then has the edge 0.3 us into the fold,
+    // and the stretch around there would begin 0.4 us before the first bin. No edge, so no pulse: not one whose
+    // edge is made of what lies before the fold's sums in memory, or a read that the allocator does not allow.
+    Fold low;
+    low.shape(f.v.size(), kFs, 1, false);
+    level(low, 0, 7 * kUs, kTip);
+    level(low, 1.6 * kUs, 2.2 * kUs, kTip + 0.1f);
+    CHECK(!low.pulse(low.bins(2.5), low.bins(11.5)));
   }
   {
     Fold f;  // a whole line, four samples to a bin, the hsync two bins before its end
