@@ -90,6 +90,9 @@ interface Engine {
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
     fun setSurface(surface: Surface?)
+    /** route 3 / goggles2: a second Surface to also draw onto (a MediaCodec encoder input surface for a DJI
+     *  Goggles 2), or null to stop. */
+    fun setGogglesSurface(surface: Surface?, width: Int, height: Int) {}
     /** Draw again (the Surface changed size). */
     fun redraw()
     /** Debug: a moving test picture in place of video (no adapter needed), for looking at the screen side alone. */
@@ -164,6 +167,7 @@ object Native : Engine {
     external override fun record(seconds: Double, prefix: String)
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
+    external override fun setGogglesSurface(surface: Surface?, width: Int, height: Int)
     external override fun redraw()
     external override fun testCard(on: Boolean)
     external override fun setDebugEnv(key: String, value: String)

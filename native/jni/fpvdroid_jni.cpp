@@ -318,6 +318,14 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSurface(JNIEnv *env, jcla
   g_screen->set_window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr);
 }
 
+// route 3 / goggles2: a second output surface (a MediaCodec encoder input surface) for a DJI Goggles 2, or null to stop.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesSurface(JNIEnv *env, jclass, jobject surface, jint width,
+                                                                      jint height) {
+  ANativeWindow *win = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  if (g_screen) g_screen->set_goggles_window(win, width, height);
+  else if (win) ANativeWindow_release(win);
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_redraw(JNIEnv *, jclass) {
   if (g_screen) g_screen->redraw();
 }

@@ -65,6 +65,19 @@ public:
     _done.wait_for(l, std::chrono::milliseconds(1500), [&] { return _win_done >= want || _stop; });
   }
 
+  // route 3 / goggles2: a second Surface to also draw the picture onto (a MediaCodec encoder input surface for a
+  // DJI Goggles 2 / Integra in Virtual Flight), or nullptr to stop. Takes the reference. Non-blocking: the render
+  // thread picks it up and the encoder consumes whatever is drawn. Independent of the phone display.
+  void set_goggles_window(ANativeWindow *w, int width, int height) {
+    std::lock_guard<std::mutex> l(_m);
+    if (_g_win_next_set && _g_win_next) ANativeWindow_release(_g_win_next);  // never picked up
+    _g_win_next = w;
+    _g_w_next = width;
+    _g_h_next = height;
+    _g_win_next_set = true;
+    _cv.notify_all();
+  }
+
   // The picture stays for up to `ms` (dimmed once it is stale, not faded into NO SIGNAL), and clear() is ignored meanwhile:
   // for the few seconds the adapter is opened again after its USB data path wedged. The next frame ends it.
   void hold(int ms) {
@@ -428,6 +441,58 @@ private:
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg)) _timing.stop_frame_times();
   }
 
+  // route 3 / goggles2: (re)make the EGL surface for the goggles encoder window. Reuses the display's EGL display,
+  // config and context, so the frame uploaded to _gl this present is drawn straight onto it too. Needs the display
+  // to be up first (that is where _ctx is created); asked for earlier, it is ignored and can be set again later.
+  void take_goggles_window(ANativeWindow *w, int gw, int gh) {
+    if (_g_surf != EGL_NO_SURFACE) { eglDestroySurface(_dpy, _g_surf); _g_surf = EGL_NO_SURFACE; }
+    if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
+    _g_w = gw;
+    _g_h = gh;
+    if (!w) return;
+    if (_dpy == EGL_NO_DISPLAY || _ctx == EGL_NO_CONTEXT) {
+      ANativeWindow_release(w);
+      KP_LOGW("screen: goggles surface asked for before the display was up; ignored");
+      return;
+    }
+    _g_win = w;
+    EGLint format = 0;
+    eglGetConfigAttrib(_dpy, _cfg, EGL_NATIVE_VISUAL_ID, &format);
+    ANativeWindow_setBuffersGeometry(w, gw, gh, format);
+    _g_surf = eglCreateWindowSurface(_dpy, _cfg, w, nullptr);
+    if (_g_surf == EGL_NO_SURFACE) {
+      KP_LOGE("screen: no goggles window surface (0x%x)", eglGetError());
+      ANativeWindow_release(_g_win);
+      _g_win = nullptr;
+      return;
+    }
+    if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);  // leave the display current
+    KP_LOGI("screen: goggles output surface %dx%d ready", gw, gh);
+  }
+
+  // Draw the picture already uploaded to _gl this present onto the goggles surface too: the whole picture, 4:3, no
+  // menu preview. One eglSwapBuffers hands one frame to the encoder. Called right after the display present().
+  void present_goggles() {
+    if (_g_surf == EGL_NO_SURFACE) return;
+    if (!eglMakeCurrent(_dpy, _g_surf, _g_surf, _ctx)) {
+      KP_LOGE("screen: goggles surface lost (0x%x)", eglGetError());
+      eglDestroySurface(_dpy, _g_surf);
+      _g_surf = EGL_NO_SURFACE;
+      if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
+      if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);
+      return;
+    }
+    ViewOpts gv;
+    gv.aspect = 4.f / 3;
+    gv.fit = Fit::Fit;
+    Scene gs;
+    gs.gain = 1;
+    gs.bright = 1;
+    _gl.draw(0, _g_w, _g_h, gv, gs);
+    eglSwapBuffers(_dpy, _g_surf);
+    if (_surf != EGL_NO_SURFACE) eglMakeCurrent(_dpy, _surf, _surf, _ctx);  // restore the display as current
+  }
+
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
   // it may need another config). context_alive: the GL objects can be freed (else they are forgotten).
   void restart_egl(bool context_alive) {
@@ -523,6 +588,15 @@ private:
           _win_done = seq;
           _done.notify_all();
         }
+        if (_g_win_next_set) {
+          ANativeWindow *gw = _g_win_next;
+          const int gww = _g_w_next, ghh = _g_h_next;
+          _g_win_next = nullptr;
+          _g_win_next_set = false;
+          l.unlock();
+          take_goggles_window(gw, gww, ghh);
+          l.lock();
+        }
         if (_rebuild) {  // front-buffer drawing switched (set_strips, allow_front_buffer)
           _rebuild = false;
           if (front_asked() != _front_built) {  // and not switched back since
@@ -581,8 +655,11 @@ private:
       scene.gain = gain;
       scene.bright = bright;
       present(in, view, scene, sw, sh, cleared || dirtied);
+      present_goggles();
     }
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
+    if (_g_surf != EGL_NO_SURFACE) { eglDestroySurface(_dpy, _g_surf); _g_surf = EGL_NO_SURFACE; }
+    if (_g_win) { ANativeWindow_release(_g_win); _g_win = nullptr; }
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
@@ -591,6 +668,8 @@ private:
     std::lock_guard<std::mutex> l(_m);
     if (_win_next) ANativeWindow_release(_win_next);
     _win_next = nullptr;
+    if (_g_win_next) ANativeWindow_release(_g_win_next);
+    _g_win_next = nullptr;
     _win_done = _win_seq;
     _done.notify_all();
   }
@@ -601,6 +680,9 @@ private:
   ANativeWindow *_win_next = nullptr;
   bool _win_next_set = false;
   uint64_t _win_seq = 0, _win_done = 0;
+  ANativeWindow *_g_win_next = nullptr;  // route 3 / goggles2: pending encoder surface
+  bool _g_win_next_set = false;
+  int _g_w_next = 0, _g_h_next = 0;
   std::vector<uint8_t> _pending;     // the newest picture, whole: frames and strips go into it
   int _w = 0, _h = 0;
   int _dirty_lo = 0, _dirty_hi = 0;  // its rows that changed since the render thread last took them
@@ -632,6 +714,9 @@ private:
   EGLContext _ctx = EGL_NO_CONTEXT;
   EGLSurface _surf = EGL_NO_SURFACE;
   ANativeWindow *_win = nullptr;
+  EGLSurface _g_surf = EGL_NO_SURFACE;  // route 3 / goggles2: the encoder's input surface
+  ANativeWindow *_g_win = nullptr;
+  int _g_w = 0, _g_h = 0;
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
