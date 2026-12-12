@@ -104,6 +104,48 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
     starts[nstart++] = best; pos = best;
   }
 
+  // --- Vertical-sync framing, ported from fpvDROID vert_sync.cpp (noise-robust). Run-length of the
+  // below-threshold tip is useless in noise (noise makes long low runs too). Instead each line's two
+  // half-lines are measured by the MEAN level over their middle (5.5..26us): at the sync tip => a broad
+  // (vertical-sync) pulse; at blanking => an equalising pulse or picture. q is that mean normalised
+  // tip(0)..blank(1), so q<0.5 is "nearer the tip" = broad. A vertical sync is nb broad half-lines in a
+  // row (NTSC 6, PAL 5) bounded by a non-broad half-line on each side, and it began 3 lines before the
+  // line that completes it. Pin the frame top to the first picture line after it so the image locks
+  // instead of rolling bottom-to-top. ---
+  int v0 = 0, ndraw = nstart;
+  {
+    const double us = 1e-6 * fs;
+    float vtip = aero_percentile(s, nd, 2.0), vblank = aero_medianf(s, nd), vdepth = vblank - vtip;
+    const int nb = (chroma > 4.0e6) ? 5 : 6;    // PAL 5 broad half-lines, NTSC 6
+    float q[16] = {0}; int qn = 0, vsync_line = -1;
+    for (int li = 0; li < nstart && vsync_line < 0; li++) {
+      double ls = starts[li], T = spl;
+      for (int half = 0; half < 2; half++) {
+        double h0 = ls + half * 0.5 * T;
+        long i0 = lround(h0 + 5.5 * us), i1 = lround(h0 + 26.0 * us);
+        float qq = 1.f;
+        if (i0 >= 0 && i1 <= nd && vdepth > 0.02f) {
+          float sum = 0; int c = 0; for (long i = i0; i < i1; i += 4, c++) sum += s[i];
+          if (c > 0) qq = (sum / c - vtip) / vdepth;
+        }
+        q[qn++ & 15] = qq;
+      }
+      if (qn < 12) continue;
+      for (int even = 0; even < 2 && vsync_line < 0; even++) {
+        int first = 7 - even;                    // half-lines back from the newest
+        auto broad = [&](int back) { return q[(qn - 1 - back) & 15] < 0.5f; };
+        bool ok = !broad(first + 1) && !broad(first - nb);
+        for (int k = 0; k < nb && ok; k++) ok = broad(first - k);
+        if (ok) vsync_line = li - 3;             // the vertical sync began 3 lines back
+      }
+    }
+    if (vsync_line >= 0) {
+      int vbi = 5;                               // broad block (~3 lines) + post-equalising guard -> first active line
+      v0 = ((vsync_line + vbi) % nstart + nstart) % nstart;
+      ndraw = nstart - vbi - 3; if (ndraw < 1) ndraw = nstart;   // also trim pre-equalising at the bottom
+    }
+  }
+
   float hn[63]; aero_make_notch(hn, 63, fs, chroma, 1.1e6);
   float *tmp = (float *)malloc((size_t)nd * sizeof(float)); aero_fir(cvbs, nd, hn, 63, tmp);
   float hl2[31]; aero_make_lowpass(hl2, 31, fs, 3.2e6);
@@ -148,7 +190,7 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
   float *Vf = color ? (float *)malloc((size_t)nstart * AERO_INT_W * sizeof(float)) : NULL;
   int rows = 0, lastrow = -1, good = 0;
   int klp = (int)lround(fs / 1.2e6); if (klp % 2 == 0) klp++; int hk = klp / 2;
-  for (int li = 0; li < nstart; li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
+  for (int kk = 0; kk < ndraw; kk++) { int li = (v0 + kk) % nstart; int s0 = starts[li]; if (s0 + a1 > nd) continue;
     float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (sm[i] < tip) tip = sm[i];
     float hgt = aero_median_win(sm, s0 + bp0, s0 + bp1) - tip;
     int ok = (hgt >= 0.6f * msh && hgt <= 1.6f * msh);
