@@ -17,6 +17,8 @@
 
 namespace kp {
 
+std::atomic<int> g_urb_depth{0};  // menu override for URB depth (0 = default); see radio.h
+
 int64_t now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
@@ -45,6 +47,7 @@ constexpr int kWatchDepth40 = 768;
 // stream of a watch at 40 MS/s on USB 3. The debug switch WSDR_URB_DEPTH (the "env" extra) says the number instead,
 // for every stream (at most 1024).
 int posted_transfers(bool deep) {
+  if (const int o = g_urb_depth.load(std::memory_order_relaxed); o > 0) return std::min(o, 1024);  // menu override
   if (const char *d = std::getenv("WSDR_URB_DEPTH")) return std::max(0, std::atoi(d));
   return deep ? kWatchDepth40 : 0;
 }

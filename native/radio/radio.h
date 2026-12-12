@@ -48,6 +48,10 @@ struct BankMeta;
 
 namespace kp {
 
+// App override for the SDR bulk-IN URB depth (transfers kept posted). 0 = pipeline default; a smaller number
+// lowers capture-buffer latency, a larger one guards against drop-outs. Set from the menu for on-hardware A/B.
+extern std::atomic<int> g_urb_depth;
+
 class Radio {
 public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while

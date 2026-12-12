@@ -337,6 +337,11 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setAerorushDecoder(JNIEnv *,
   kp::g_aerorush_decoder.store(on == JNI_TRUE, std::memory_order_relaxed);
 }
 
+// Latency A/B: override the SDR bulk-IN URB depth (0 = pipeline default). Takes effect on the next stream (retune).
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setUrbDepth(JNIEnv *, jclass, jint depth) {
+  kp::g_urb_depth.store(depth < 0 ? 0 : depth, std::memory_order_relaxed);
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_redraw(JNIEnv *, jclass) {
   if (g_screen) g_screen->redraw();
 }
