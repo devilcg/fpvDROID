@@ -140,12 +140,17 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
         if (ok) vsync_line = li - 3;             // the vertical sync began 3 lines back
       }
     }
-    if (vsync_line >= 0) {
-      if (vsync_samp_out && vsync_line < nstart) *vsync_samp_out = starts[vsync_line];  // vsync block start sample
-      int vbi = 13;                              // broad block + full post-equalising blanking -> first active line
-      v0 = ((vsync_line + vbi) % nstart + nstart) % nstart;
-      ndraw = nstart - vbi - 4; if (ndraw < 1) ndraw = nstart;   // also trim pre-equalising at the bottom
-    }
+    // The picture window from the standard (fpvDROID video_std.h): the active picture is window.lines lines
+    // starting window.first_line lines after the field's first broad pulse. fpvDROID draws only k in
+    // [0, window.lines) with k = line - field_line0 - first_line, so the vertical blanking is never drawn as a
+    // band. If the vertical sync was not seen, coast: the hook keeps us aligned on the field start, so the field
+    // begins at the window top (fpvDROID's flywheel begins an unseen field where the rhythm has it due).
+    const int first_line = (chroma > 4.0e6) ? 22 : 18;   // PAL 22 / NTSC 18 (video_std.h)
+    const int act_lines  = (chroma > 4.0e6) ? 288 : 242;  // PAL 288 / NTSC 242
+    int field_start = (vsync_line >= 0) ? vsync_line : 0;  // coast at the aligned top when the sync wasn't seen
+    if (vsync_line >= 0 && vsync_line < nstart && vsync_samp_out) *vsync_samp_out = starts[vsync_line];
+    v0 = ((field_start + first_line) % nstart + nstart) % nstart;
+    ndraw = act_lines; if (ndraw > nstart) ndraw = nstart;
   }
 
   float hn[63]; aero_make_notch(hn, 63, fs, chroma, 1.1e6);

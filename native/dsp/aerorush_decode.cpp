@@ -26,6 +26,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
 
   static thread_local std::vector<float> acc;   // accumulated discriminator output across blocks
   static thread_local std::vector<int> argb;    // our decoder's ARGB frame
+  static thread_local int coast = 0;            // fields we may still coast without a fresh vertical sync
 
   acc.insert(acc.end(), din.begin(), din.end());
   const size_t field = static_cast<size_t>(fs / 60.0);    // NTSC field in samples
@@ -43,10 +44,14 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     int vsync = -1;
     const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(win), fs, 1, argb.data(), width, height, &vsync);
 
-    // Only emit a frame whose vertical sync we actually located. A window that misses the vsync would be drawn
-    // unframed (blanking as a thick bright band at the top, and a vertical jump); dropping it keeps the last good
-    // frame on screen instead, so the band stays thin and the picture never flashes.
-    if (lines > 0 && vsync >= 0) {
+    // fpvDROID's flywheel does not drop a field whose vertical sync it missed: once a rhythm is known it begins
+    // that field where it is due and coasts (field_rhythm.cpp overdue/start_field). We do the same with a bounded
+    // coast budget: a located vertical sync refills it; a miss draws the aligned (coasted) field and spends one.
+    // Only once the budget runs out (lock truly lost) do we stop emitting and hold the last good frame.
+    if (vsync >= 0) coast = 8;
+    const bool draw = lines > 0 && (vsync >= 0 || coast > 0);
+    if (draw && vsync < 0) coast--;
+    if (draw) {
       scratch.resize(static_cast<size_t>(width) * height * 4);
       const int *px = argb.data();
       uint8_t *o = scratch.data();
