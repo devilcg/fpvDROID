@@ -10,6 +10,10 @@ processing and lower latency. [What changed since kepyur](#what-changed-since-ke
 
 ## AERORUSH
 
+<video src="https://github.com/devilcg/fpvDROID/raw/main/docs/media/demo-aerorush-colour-v0.1.0.mp4" controls muted playsinline width="420"></video>
+
+*AERORUSH decoder on hardware — analog FPV decoded in colour to DJI Goggles 2 output ([download](docs/media/demo-aerorush-colour-v0.1.0.mp4) if the player doesn't load).*
+
 This fork adds **AERORUSH** — analog FPV straight into **DJI Goggles 2 / Integra** over USB (Virtual Flight),
 with its own in-app decoder you can switch to live:
 
