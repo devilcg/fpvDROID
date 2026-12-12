@@ -141,7 +141,10 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
       double br = 0, bi = 0;
       for (int i = s0 + bq0; i < s0 + bq1; i++) { double ph = 2 * M_PI * fsc / fs * i; float bpv = cvbs[i] - tmp[i]; br += bpv * cos(ph); bi += -bpv * sin(ph); }
       int bn = bq1 - bq0; br /= bn; bi /= bn; double amp = hypot(br, bi), phi = atan2(bi, br), ang = -(phi - M_PI);
-      float ca = (float)cos(ang), sa = (float)sin(ang), g = (float)(0.5 / (amp + 1e-9));
+      // Normalise chroma by the burst amplitude, but cap the gain: fpvDROID's discriminator is scaled in MHz, so
+      // the burst can be tiny and 0.5/amp would over-amplify into neon colour. The cap keeps saturation sane.
+      float ca = (float)cos(ang), sa = (float)sin(ang);
+      float g = (float)(0.5 / (amp + 1e-9)); if (g > 3.0f) g = 3.0f;
       float *tu = (float *)malloc((size_t)W * sizeof(float)), *tv = (float *)malloc((size_t)W * sizeof(float));
       for (int x = 0; x < W; x++) { int i = s0 + a0 + x; double ph = 2 * M_PI * fsc / fs * i; float bpv = cvbs[i] - tmp[i]; float re = bpv * (float)cos(ph), im = -bpv * (float)sin(ph); tu[x] = re * ca - im * sa; tv[x] = re * sa + im * ca; }
       for (int x = 0; x < W; x++) { double su = 0, sv = 0; int c = 0; for (int k = -hk; k <= hk; k++) { int j = x + k; if (j >= 0 && j < W) { su += tu[j]; sv += tv[j]; c++; } } tu[x] = (float)(su / c); tv[x] = (float)(sv / c); }

@@ -27,9 +27,11 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   static thread_local std::vector<int> argb;    // our decoder's ARGB frame
 
   acc.insert(acc.end(), din.begin(), din.end());
-  const size_t field = static_cast<size_t>(fs / 50.0);   // one PAL field (fs/50); NTSC field (fs/60) is smaller
-  if (acc.size() < field) return;                         // wait for exactly one field — more than that decodes
-                                                          // a second picture into the same frame (vertical double)
+  // Use the NTSC field (fs/60), the smaller of the two: for an NTSC signal it is exactly one field; for PAL it
+  // is ~0.83 field — still one picture. Sizing to the PAL field (fs/50) would be 1.2 NTSC fields and the extra
+  // 0.2 shows as a bright band at the bottom.
+  const size_t field = static_cast<size_t>(fs / 60.0);
+  if (acc.size() < field) return;
   argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
   const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(field), fs, 1, argb.data(), width, height);
   acc.clear();                                            // independent frames (clean; continuity can come later)
