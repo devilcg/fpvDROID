@@ -72,8 +72,10 @@ void aerorush_draw_line(uint32_t *row, const SampleRings &R, const LineInfo &l, 
     const int Ri = Rf < 0 ? 0 : Rf > 1 ? 255 : static_cast<int>(Rf * 255);
     const int Gi = Gf < 0 ? 0 : Gf > 1 ? 255 : static_cast<int>(Gf * 255);
     const int Bi = Bf < 0 ? 0 : Bf > 1 ? 255 : static_cast<int>(Bf * 255);
-    row[x] = 0xFF000000u | (static_cast<uint32_t>(Ri) << 16) | (static_cast<uint32_t>(Gi) << 8) |
-             static_cast<uint32_t>(Bi);
+    // Pack exactly as fpvDROID's rgb_px (pixels.h): R in the low byte -> memory order R,G,B,A. (Packing R in the
+    // high byte instead swaps red and blue, which turned skin tones purple while grey stayed correct.)
+    row[x] = 0xFF000000u | (static_cast<uint32_t>(Bi) << 16) | (static_cast<uint32_t>(Gi) << 8) |
+             static_cast<uint32_t>(Ri);
   }
 }
 
