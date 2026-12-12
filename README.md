@@ -8,6 +8,21 @@ pilot's OSD.
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
 processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
 
+## AERORUSH
+
+This fork adds **AERORUSH** — analog FPV straight into **DJI Goggles 2 / Integra** over USB (Virtual Flight),
+with its own in-app decoder you can switch to live:
+
+- **DJI Goggles 2 / Integra output** — the decoded picture goes to the goggles over USB; no analog receiver or
+  capture card.
+- **In-view goggles settings** — connection and output options (fit, side-by-side) from the viewer.
+- **Resolution** — 480p / 540p / 720p / 1080p to the goggles.
+- **AERORUSH decoder — our own.** A clean-room line renderer (chroma demodulation + YUV→RGB) that produces the
+  picture, selectable live next to fpvDROID's decoder for A/B on hardware. It runs on the shared SDR plumbing
+  (capture, USB, FM demod, sync and field framing) while **the picture itself is our code**. The path is lighter
+  than the comb filter and draws each line immediately — a line or two sooner than the comb path — so it stays
+  real-time where the heavier path overloads.
+
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/cc0854fc-a584-41cc-8557-2596b854e0a5)
 
 ## What you need
