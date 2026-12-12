@@ -1,55 +1,58 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// AERORUSH decoder.
-//
-// Our decoder now runs fpvDROID's proven streaming video pipeline (video.cpp Decoder + its components:
-// picture_filters.h, line_separator.h, burst_lock.h, field_rhythm.h, sync_levels.h, line_draw.h, ...), which
-// are GPL-2.0 and attributed. We own the integration: AERORUSH drives a FrontEnd in decode-only mode (it is
-// handed the discriminator output DemodBlock.d that fpvDROID already produced), configures it, and relays its
-// frames through the same sink.
-//
-// Why: a batch decoder (buffer a field, decode, repeat) can't match a line-by-line streaming decoder on latency
-// or on sync robustness. Rather than reimplement that from scratch one fix at a time, we reuse fpvDROID's
-// streaming engine and keep control of it here, so we get its low latency (strips: each field goes out in
-// line-sized pieces) and its rich 3-line-comb colour. Individual stages can later be swapped for our own.
+// AERORUSH decoder hook. When the AERORUSH toggle is on, the radio's decode thread sends us fpvDROID's
+// discriminator output (DemodBlock.d, at fs_demod) instead of running fpvDROID's own Decoder. We accumulate
+// it into roughly one-and-a-half fields and run the AERORUSH clean-room video decoder (aerorush_own_decode.cpp:
+// aerorush_decode_disc — DC restore, CVBS/sync filtering, polarity + line-period lock, chroma demod, YUV->RGB),
+// then emit the finished RGBA picture through the same sink fpvDROID uses. So fpvDROID does capture / USB /
+// antenna combine / FM demod / scan / lock (shared plumbing), and the PICTURE is produced by our own decoder.
 #include "aerorush_decode.h"
 
-#include <memory>
+#include <cstdint>
+#include <vector>
 
 namespace kp {
 
 std::atomic<bool> g_aerorush_decoder{false};
 
-namespace {
-// The sink for the frame currently being produced. FrontEnd is constructed once with a forwarding sink (below);
-// each decode() call points this at that call's sink first. decode() runs the sink synchronously, so this is set
-// for the whole of the call.
-thread_local const FrameSink *g_cur_sink = nullptr;
-}  // namespace
+// Our clean-room decoder (aerorush_own_decode.cpp): discriminator samples -> argb (0xFFRRGGBB). Returns lines locked.
+int aerorush_decode_disc(const float *d, int nd, double fs, int color, int *argb, int w, int h);
 
 void aerorush_decode(const std::vector<float> &din, double fs, int width, int height,
                      const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch,
                      bool comb_on, bool smooth_on) {
-  (void)height; (void)scratch;
+  (void)comb_on; (void)smooth_on; (void)t_end;
   if (fs <= 0) return;
 
-  // One FrontEnd per thread, rebuilt only if the sample rate or width changes (keeps all streaming state across
-  // calls, which is what makes it low-latency and stable). It is fed in decode-only mode.
-  static thread_local std::unique_ptr<FrontEnd> fe;
-  static thread_local double fe_fs = 0;
-  static thread_local int fe_w = 0;
+  static thread_local std::vector<float> acc;   // accumulated discriminator output across blocks
+  static thread_local std::vector<int> argb;    // our decoder's ARGB frame
 
-  g_cur_sink = &sink;
-  if (!fe || fe_fs != fs || fe_w != width) {
-    DecoderOpts o; o.colour = true; o.width = width;
-    PictureOpts p; p.comb = comb_on; p.smooth_lines = smooth_on; p.strips = true;  // strips -> line-by-line, low latency
-    fe = std::make_unique<FrontEnd>(fs, 0.0,
-        [](const Frame &f) { if (g_cur_sink && *g_cur_sink) (*g_cur_sink)(f); }, o, p);
-    fe_fs = fs; fe_w = width;
+  acc.insert(acc.end(), din.begin(), din.end());
+  const size_t field = static_cast<size_t>(fs / 50.0);   // PAL field; covers the smaller NTSC field (fs/60) too
+  const size_t need = field + field / 2;                 // ~1.5 field: holds a whole field whatever the phase
+  if (acc.size() < need) return;
+
+  argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
+  const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(acc.size()), fs, 1, argb.data(), width, height);
+  acc.clear();                                            // independent frames (clean; continuity can come later)
+  if (lines <= 0) return;                                 // no lock this round — keep the last good frame on screen
+
+  scratch.resize(static_cast<size_t>(width) * height * 4);
+  const int *px = argb.data();
+  uint8_t *o = scratch.data();
+  for (int i = 0; i < width * height; i++) {
+    const int v = px[i];
+    o[i * 4 + 0] = static_cast<uint8_t>((v >> 16) & 0xff);  // R
+    o[i * 4 + 1] = static_cast<uint8_t>((v >> 8) & 0xff);   // G
+    o[i * 4 + 2] = static_cast<uint8_t>(v & 0xff);          // B
+    o[i * 4 + 3] = 0xff;                                     // A
   }
-  // Live switches (the app's Comb filter / Smooth lines); strips stays on for latency.
-  { PictureOpts p; p.comb = comb_on; p.smooth_lines = smooth_on; p.strips = true; fe->set_picture(p); }
-
-  fe->decode(din, t_end);
+  Frame f;
+  f.data = scratch.data();
+  f.width = width;
+  f.height = height;
+  f.y0 = 0;
+  f.y1 = height;
+  if (sink) sink(f);
 }
 
 }  // namespace kp
