@@ -25,8 +25,15 @@
 #include "sync_levels.h"
 #include "sync_noise.h"
 #include "vert_sync.h"
+#include "aerorush_decode.h"  // g_aerorush_decoder (AERORUSH line-renderer toggle)
 
 namespace kp {
+
+// AERORUSH line renderer (aerorush_line_draw.cpp): our own stage that turns one line's luma/chroma rings into a
+// row of RGBX, used in place of fpvDROID's LineDrawer::draw when the AERORUSH decoder toggle is on.
+void aerorush_draw_line(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, int width,
+                        double fs, const VideoStd &vstd);
+
 
 // ---- the decoder: discriminator output (MHz) in, frames out ---------------------------------------------
 // It finds the sync pulses (a line PLL that freewheels and re-phases, the field starts by the broad pulses' run),
@@ -533,7 +540,8 @@ private:
     l.own = own;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
-    if (comb) comb_line(l, picture, locked);
+    // AERORUSH draws through the notch path (our line renderer); otherwise honour the comb-filter switch.
+    if (comb && !g_aerorush_decoder.load(std::memory_order_relaxed)) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
 
@@ -541,7 +549,11 @@ private:
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    const DrawParams dp{levels.sign, lv.tip, lv.blank, filt.cdel()};
+    if (g_aerorush_decoder.load(std::memory_order_relaxed))
+      aerorush_draw_line(field_row(l.k), R, l, dp, o.width, fs, *std_);  // our line renderer (Option B)
+    else
+      drawer.draw(field_row(l.k), R, l, dp);
     row_drawn(l.k);
   }
 
