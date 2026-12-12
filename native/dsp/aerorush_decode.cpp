@@ -59,21 +59,25 @@ using Cf = std::complex<float>;
 
 void aerorush_decode(const std::vector<float> &din, double fs, int width, int height,
                      const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch) {
-  // Accumulate ~one field before decoding (fpvDROID feeds sub-field blocks; our decoder is batch).
+  // Sliding buffer for low latency: keep ~1.3 fields, decode the LATEST complete field, then consume only up to the
+  // end of that field (not the whole buffer) so the leftover carries into the next call. This runs at the full field
+  // rate and shows the freshest field, instead of waiting two fields and throwing one away (which doubled latency).
   static thread_local std::vector<float> acc;
   if (fs <= 0) return;
   if (!din.empty()) acc.insert(acc.end(), din.begin(), din.end());
-  const size_t need = (size_t)(fs * 0.042);  // ~2.05 fields: a full field fits after the first vsync (vertical stability)
+  const size_t need = (size_t)(fs * 0.027);          // ~1.3 fields: vsync search + one full field
   if (acc.size() < need || acc.size() < 4000) return;
-  if (acc.size() > need * 4) acc.erase(acc.begin(), acc.end() - need * 2);
+  if (acc.size() > need * 3) acc.erase(acc.begin(), acc.end() - need * 2);   // cap backlog if decode falls behind
+  const size_t defConsume = (size_t)(fs * 0.019);     // advance ~one field even when a frame can't be decoded
+  size_t consume = defConsume;                        // success path overwrites this with the exact field length
   std::vector<float> d(acc);
   const int nd = (int)d.size();
-  acc.clear();
   scratch.assign((size_t)width * height * 4, 0);
   // Hold the last good frame when a frame can't be decoded (weak signal, lost lock), instead of flashing a blank/
   // grey frame -- that flashing is the flicker and the mono pop-outs seen on the live signal.
   static thread_local std::vector<uint8_t> g_last; static thread_local int g_lw = 0, g_lh = 0;
   auto emit_blank = [&] {
+    acc.erase(acc.begin(), acc.begin() + std::min(acc.size(), consume));   // still advance the sliding buffer
     if (!sink) return;
     if (!g_last.empty()) sink(Frame{g_last.data(), g_lw, g_lh, 0, g_lh, LineTimes{}});
     else sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}});
@@ -171,18 +175,20 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   std::vector<float> cosT(ndd), sinT(ndd);
   for (int i = 0; i < ndd; i++) { double a = 2 * M_PI * fsc / fsd * i; cosT[i] = (float)std::cos(a); sinT[i] = (float)std::sin(a); }
 
-  // Vertical sync: a sliding ~2-line "fraction at sync level" peaks at the field's broad pulses.
-  // Vertical sync: the field's broad pulses make a stretch where the signal sits at sync level for ~2 lines. Pick
-  // the EARLIEST such peak (not the global max), so a whole field always fits after it and the picture's vertical
-  // position stays the same frame to frame (the buffer holds ~2 fields, so an early vsync leaves a full field).
+  // Vertical sync: the field's broad pulses make a stretch where the signal sits at sync level for ~2 lines. For low
+  // latency pick the LATEST such pulse that still has a full active field after it, so we draw the freshest field;
+  // every pick is a true field start, so the vertical position stays put frame to frame.
+  const int vbi0 = pal ? 18 : 15, active0 = pal ? 288 : 240;
   int fstart = -1;
   { std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
     float tip = percentile(st.data(), ndd, 1.0), blank = percentile(st.data(), ndd, 55.0);
     float depth = blank - tip; if (depth < 0.02f) depth = 0.02f; float thr_v = tip + 0.35f * depth;
-    int win = (int)(2.1 * spl); if (win < 8) win = 8; int cnt = 0;
+    int win = (int)(2.1 * spl); if (win < 8) win = 8; int cnt = 0; bool above = false;
     const float trig = 0.55f;   // a real vertical-sync stretch sits below sync level this fraction of ~2 lines
+    const int limit = ndd - (int)((vbi0 + active0 + 2) * spl);   // a full field must still fit after the pulse
     for (int i = 0; i < ndd; i++) { if (st[i] < thr_v) cnt++; if (i >= win && st[i - win] < thr_v) cnt--;
-      if (i >= win) { float f = (float)cnt / win; int c = i - win / 2; if (f > trig) { fstart = c; break; } } } }
+      if (i >= win) { float f = (float)cnt / win; int c = i - win / 2;
+        if (f > trig) { if (!above && c <= limit) fstart = c; above = true; } else above = false; } } }
 
   // colour killer reference
   float syncdepth; { std::vector<float> st(ndd); for (int i = 0; i < ndd; i++) st[i] = sg * sync[i];
@@ -245,6 +251,10 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     static thread_local float burstAvg = 0; static thread_local bool burstHave = false;
     if (burstHave && meanBurst < 0.35f * burstAvg) { emit_blank(); return; }
     burstAvg = burstHave ? (0.9f * burstAvg + 0.1f * meanBurst) : meanBurst; burstHave = true; }
+  // Consume up to the end of the field we just decoded (sliding buffer), so the leftover carries into the next call.
+  { double fieldLen = (pal ? 312.5 : 262.5) * spl;                         // one field in demod samples
+    double endNdd = (double)(fstart >= 0 ? fstart : best_starts[startIdx]) + fieldLen;
+    size_t c = (size_t)(endNdd * D); if (c > (size_t)nd) c = (size_t)nd; if (c > defConsume / 2) consume = c; }
 
   // 3-line comb (fpvDROID separate()): combine colour with the lines +/-lag where brightness matches; keep the
   // neighbour whose colour band is nearer; luma stays yl (brightness below the band).
@@ -319,6 +329,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     }
   }
   (void)t_end;
+  acc.erase(acc.begin(), acc.begin() + std::min(acc.size(), consume));   // consume up to the end of the decoded field
   g_last.assign(scratch.begin(), scratch.begin() + (size_t)width * oh * 4); g_lw = width; g_lh = oh;  // remember good frame
   if (sink) sink(Frame{scratch.data(), width, oh, 0, oh, LineTimes{}});
 }
