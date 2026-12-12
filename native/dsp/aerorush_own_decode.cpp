@@ -117,27 +117,36 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
     sh[nsh++] = aero_median_win(sm, s0 + bp0, s0 + bp1) - tip; }
   float msh = nsh ? aero_medianf(sh, nsh) : 1.f; free(sh);
 
+  double fsc = chroma;
+  int bq0 = sw + (int)lround(0.6e-6 * fs), bq1 = bq0 + (int)lround(2.5e-6 * fs);
+
   // Colour reference, averaged over the whole field. fpvDROID: a reference that follows each line's burst swings
   // with the noise (an FM burst sits at the top of the band, where noise is worst) and the picture gets bands of
   // green and purple. The subcarrier is coherent line to line, so we average every line's burst into one phasor
   // and draw all lines against it. (NTSC: one reference for the field; PAL's swinging V is future work.)
   float ca_g = 1.f, sa_g = 0.f, g_g = 1.f;
+  int do_color = color;
   if (color) {
-    double BR = 0, BI = 0; int nb = 0;
+    double BR = 0, BI = 0, suma = 0; int nb = 0;
     for (int li = 0; li < nstart; li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
       double br = 0, bi = 0; for (int i = s0 + bq0; i < s0 + bq1; i++) { double ph = 2 * M_PI * fsc / fs * i; float bpv = cvbs[i] - tmp[i]; br += bpv * cos(ph); bi += -bpv * sin(ph); }
-      int bn = bq1 - bq0; if (bn > 0) { BR += br / bn; BI += bi / bn; nb++; } }
-    double mamp = hypot(BR, BI) / (nb > 0 ? nb : 1), mphi = atan2(BI, BR), ang = -(mphi - M_PI);
-    ca_g = (float)cos(ang); sa_g = (float)sin(ang);
-    g_g = (float)(0.5 / (mamp + 1e-9)); if (g_g > 3.0f) g_g = 3.0f;
+      int bn = bq1 - bq0; if (bn > 0) { br /= bn; bi /= bn; BR += br; BI += bi; suma += hypot(br, bi); nb++; } }
+    double coh = hypot(BR, BI) / (nb > 0 ? nb : 1);   // coherent (field-averaged) burst amplitude
+    double inc = suma / (nb > 0 ? nb : 1);            // mean per-line amplitude (real burst + its noise)
+    double ratio = (inc > 1e-9) ? coh / inc : 0.0;    // ~1 clean, ~0.1 pure noise (fpvDROID's colour killer)
+    if (ratio < 0.25) {
+      do_color = 0;                                   // too little coherent colour: draw monochrome, not noise-colour
+    } else {
+      double ang = -(atan2(BI, BR) - M_PI);
+      ca_g = (float)cos(ang); sa_g = (float)sin(ang);
+      g_g = (float)(0.5 / (coh + 1e-9)); if (g_g > 3.0f) g_g = 3.0f;
+    }
   }
 
   float *Yf = (float *)malloc((size_t)nstart * AERO_INT_W * sizeof(float));
   float *Uf = color ? (float *)malloc((size_t)nstart * AERO_INT_W * sizeof(float)) : NULL;
   float *Vf = color ? (float *)malloc((size_t)nstart * AERO_INT_W * sizeof(float)) : NULL;
   int rows = 0, lastrow = -1, good = 0;
-  double fsc = chroma;
-  int bq0 = sw + (int)lround(0.6e-6 * fs), bq1 = bq0 + (int)lround(2.5e-6 * fs);
   int klp = (int)lround(fs / 1.2e6); if (klp % 2 == 0) klp++; int hk = klp / 2;
   for (int li = 0; li < nstart; li++) { int s0 = starts[li]; if (s0 + a1 > nd) continue;
     float tip = 1e9f; for (int i = s0; i < s0 + sw; i++) if (sm[i] < tip) tip = sm[i];
@@ -145,14 +154,14 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
     int ok = (hgt >= 0.6f * msh && hgt <= 1.6f * msh);
     if (!ok) {
       if (lastrow >= 0) { memcpy(&Yf[(size_t)rows * AERO_INT_W], &Yf[(size_t)lastrow * AERO_INT_W], AERO_INT_W * sizeof(float));
-        if (color) { memcpy(&Uf[(size_t)rows * AERO_INT_W], &Uf[(size_t)lastrow * AERO_INT_W], AERO_INT_W * sizeof(float));
+        if (do_color) { memcpy(&Uf[(size_t)rows * AERO_INT_W], &Uf[(size_t)lastrow * AERO_INT_W], AERO_INT_W * sizeof(float));
                      memcpy(&Vf[(size_t)rows * AERO_INT_W], &Vf[(size_t)lastrow * AERO_INT_W], AERO_INT_W * sizeof(float)); }
         rows++; }
       continue;
     }
     good++;
     float black = aero_median_win(luma, s0 + bp0, s0 + bp1);
-    if (color) {
+    if (do_color) {
       const float ca = ca_g, sa = sa_g, g = g_g;   // one field-averaged reference for every line (see above)
       float *tu = (float *)malloc((size_t)W * sizeof(float)), *tv = (float *)malloc((size_t)W * sizeof(float));
       for (int x = 0; x < W; x++) { int i = s0 + a0 + x; double ph = 2 * M_PI * fsc / fs * i; float bpv = cvbs[i] - tmp[i]; float re = bpv * (float)cos(ph), im = -bpv * (float)sin(ph); tu[x] = re * ca - im * sa; tv[x] = re * sa + im * ca; }
@@ -179,7 +188,7 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
         int cx = (w > 1) ? (int)((double)x * (AERO_INT_W - 1) / (w - 1)) : 0;
         float Y = (Yf[(size_t)r * AERO_INT_W + cx] - blk) * inv; if (Y < 0) Y = 0; if (Y > 1) Y = 1;
         int R, G, Bv;
-        if (color) { float U = Uf[(size_t)r * AERO_INT_W + cx], V = Vf[(size_t)r * AERO_INT_W + cx];
+        if (do_color) { float U = Uf[(size_t)r * AERO_INT_W + cx], V = Vf[(size_t)r * AERO_INT_W + cx];
           float rf = Y + 1.140f * V, gf = Y - 0.395f * U - 0.581f * V, bf = Y + 2.032f * U;
           R = rf < 0 ? 0 : rf > 1 ? 255 : (int)(rf * 255); G = gf < 0 ? 0 : gf > 1 ? 255 : (int)(gf * 255); Bv = bf < 0 ? 0 : bf > 1 ? 255 : (int)(bf * 255);
         } else { int gi = (int)(Y * 255); R = G = Bv = gi; }
