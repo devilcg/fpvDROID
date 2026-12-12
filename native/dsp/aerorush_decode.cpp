@@ -38,7 +38,11 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   // vertical sync), we re-lock every frame. Decode a window, find its vertical sync, emit the frame, then
   // advance the accumulator PAST that whole field so the next window begins at the next vertical sync. The
   // phase is taken fresh each frame, so it never accumulates drift.
-  bool any = false;
+  // Stay real-time. A demod block can be longer than one field, and on a phone that can't decode every field in
+  // time the buffer would grow without bound until the picture freezes. So keep only the newest ~2 fields and
+  // decode from there: old backlog is dropped (lower latency) instead of decoded and discarded (wasted CPU).
+  if (acc.size() > 2 * win) acc.erase(acc.begin(), acc.end() - 2 * win);
+
   while (acc.size() >= win) {
     argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
     int vsync = -1;
@@ -65,17 +69,15 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
       Frame f;
       f.data = scratch.data(); f.width = width; f.height = height; f.y0 = 0; f.y1 = height;
       if (sink) sink(f);
-      any = true;
     }
 
     // Advance: if we found the vertical sync, drop up to the NEXT one (this field is drawn) so the next window
-    // opens on a vertical sync; otherwise step one field and try again.
+    // opens on a vertical sync; otherwise step one field and try again. Always >= one field, so the buffer is
+    // fully drained below win each call and latency stays bounded.
     size_t adv = (vsync >= 0) ? static_cast<size_t>(vsync) + field : field;
     if (adv < field / 2) adv = field;                     // never stall
     if (adv > acc.size()) adv = acc.size();
     acc.erase(acc.begin(), acc.begin() + adv);
-    if (!any && acc.size() >= win) continue;              // first lock: keep draining backlog
-    break;                                                 // one frame per block in steady state (bounded latency)
   }
 }
 
