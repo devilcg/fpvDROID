@@ -48,8 +48,9 @@ static float aero_median_win(const float *x, int a, int b) { if (b <= a) return 
 
 // Decode one buffer of discriminator output (d_in, nd samples at fs) into argb (w x h, 0xFFRRGGBB).
 // Returns the number of good (sync-locked) lines found (0 = no lock).
-int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *argb, int w, int h) {
+int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *argb, int w, int h, int *vsync_samp_out) {
   for (int i = 0; i < w * h; i++) argb[i] = 0xFF000000;
+  if (vsync_samp_out) *vsync_samp_out = -1;     // sample offset of the vertical sync (for the hook's continuous relock)
   if (nd < 2000 || fs <= 0) return 0;
 
   float *d = (float *)malloc((size_t)nd * sizeof(float));
@@ -140,9 +141,10 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
       }
     }
     if (vsync_line >= 0) {
-      int vbi = 5;                               // broad block (~3 lines) + post-equalising guard -> first active line
+      if (vsync_samp_out && vsync_line < nstart) *vsync_samp_out = starts[vsync_line];  // vsync block start sample
+      int vbi = 10;                              // broad block + full post-equalising blanking -> first active line
       v0 = ((vsync_line + vbi) % nstart + nstart) % nstart;
-      ndraw = nstart - vbi - 3; if (ndraw < 1) ndraw = nstart;   // also trim pre-equalising at the bottom
+      ndraw = nstart - vbi - 4; if (ndraw < 1) ndraw = nstart;   // also trim pre-equalising at the bottom
     }
   }
 

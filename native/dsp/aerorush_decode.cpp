@@ -14,8 +14,9 @@ namespace kp {
 
 std::atomic<bool> g_aerorush_decoder{false};
 
-// Our clean-room decoder (aerorush_own_decode.cpp): discriminator samples -> argb (0xFFRRGGBB). Returns lines locked.
-int aerorush_decode_disc(const float *d, int nd, double fs, int color, int *argb, int w, int h);
+// Our clean-room decoder (aerorush_own_decode.cpp): discriminator samples -> argb (0xFFRRGGBB). Returns lines
+// locked; *vsync_samp = sample offset of the vertical sync in the window (-1 if none), for continuous relock.
+int aerorush_decode_disc(const float *d, int nd, double fs, int color, int *argb, int w, int h, int *vsync_samp);
 
 void aerorush_decode(const std::vector<float> &din, double fs, int width, int height,
                      const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch,
@@ -27,33 +28,47 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   static thread_local std::vector<int> argb;    // our decoder's ARGB frame
 
   acc.insert(acc.end(), din.begin(), din.end());
-  // Use the NTSC field (fs/60), the smaller of the two: for an NTSC signal it is exactly one field; for PAL it
-  // is ~0.83 field — still one picture. Sizing to the PAL field (fs/50) would be 1.2 NTSC fields and the extra
-  // 0.2 shows as a bright band at the bottom.
-  const size_t field = static_cast<size_t>(fs / 60.0);
-  if (acc.size() < field) return;
-  argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
-  const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(field), fs, 1, argb.data(), width, height);
-  acc.clear();                                            // independent frames (clean; continuity can come later)
-  if (lines <= 0) return;                                 // no lock this round — keep the last good frame on screen
+  const size_t field = static_cast<size_t>(fs / 60.0);    // NTSC field in samples
+  const size_t win = field + field / 4;                   // decode window: a field + margin so a vsync near the
+                                                          // boundary is fully inside and can be located
 
-  scratch.resize(static_cast<size_t>(width) * height * 4);
-  const int *px = argb.data();
-  uint8_t *o = scratch.data();
-  for (int i = 0; i < width * height; i++) {
-    const int v = px[i];
-    o[i * 4 + 0] = static_cast<uint8_t>((v >> 16) & 0xff);  // R
-    o[i * 4 + 1] = static_cast<uint8_t>((v >> 8) & 0xff);   // G
-    o[i * 4 + 2] = static_cast<uint8_t>(v & 0xff);          // B
-    o[i * 4 + 3] = 0xff;                                     // A
+  // Continuous, stateful like fpvDROID's Decoder flywheel: instead of chopping the stream into independent
+  // fs/60 windows (which drift against the real field period and make the picture jump when a window splits a
+  // vertical sync), we re-lock every frame. Decode a window, find its vertical sync, emit the frame, then
+  // advance the accumulator PAST that whole field so the next window begins at the next vertical sync. The
+  // phase is taken fresh each frame, so it never accumulates drift.
+  bool any = false;
+  while (acc.size() >= win) {
+    argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
+    int vsync = -1;
+    const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(win), fs, 1, argb.data(), width, height, &vsync);
+
+    if (lines > 0) {
+      scratch.resize(static_cast<size_t>(width) * height * 4);
+      const int *px = argb.data();
+      uint8_t *o = scratch.data();
+      for (int i = 0; i < width * height; i++) {
+        const int v = px[i];
+        o[i * 4 + 0] = static_cast<uint8_t>((v >> 16) & 0xff);  // R
+        o[i * 4 + 1] = static_cast<uint8_t>((v >> 8) & 0xff);   // G
+        o[i * 4 + 2] = static_cast<uint8_t>(v & 0xff);          // B
+        o[i * 4 + 3] = 0xff;                                     // A
+      }
+      Frame f;
+      f.data = scratch.data(); f.width = width; f.height = height; f.y0 = 0; f.y1 = height;
+      if (sink) sink(f);
+      any = true;
+    }
+
+    // Advance: if we found the vertical sync, drop up to the NEXT one (this field is drawn) so the next window
+    // opens on a vertical sync; otherwise step one field and try again.
+    size_t adv = (vsync >= 0) ? static_cast<size_t>(vsync) + field : field;
+    if (adv < field / 2) adv = field;                     // never stall
+    if (adv > acc.size()) adv = acc.size();
+    acc.erase(acc.begin(), acc.begin() + adv);
+    if (!any && acc.size() >= win) continue;              // first lock: keep draining backlog
+    break;                                                 // one frame per block in steady state (bounded latency)
   }
-  Frame f;
-  f.data = scratch.data();
-  f.width = width;
-  f.height = height;
-  f.y0 = 0;
-  f.y1 = height;
-  if (sink) sink(f);
 }
 
 }  // namespace kp
