@@ -138,7 +138,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
-  --time`), and path B is still read, repaired and watched for clipping. Off: antenna A alone. A phone that had the
+  --time`), and path B is still watched for clipping. With Blind spot repair at work both paths are read and
+  repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
+  12 ms every half second). Off: antenna A alone. A phone that had the
   old switch saved gets Combine for on and Off for off), tune beside the channel (keeps the
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to

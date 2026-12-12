@@ -148,6 +148,14 @@ if(NOT ANDROID)
   target_link_libraries(kp_spectrum_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
+  # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
+  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length. Built whenever the decoder tests are, so
+  # that a build that names its targets (scripts/build-desktop.sh) has it for ctest to run
+  add_executable(kp_demod_tests tests/demod_tests.cpp)
+  target_link_libraries(kp_demod_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_demod_tests PRIVATE -O2 -Wall -Wextra)
+  add_dependencies(kp_decoder_tests kp_demod_tests)
+  add_test(NAME demod COMMAND kp_demod_tests)
   # the Spectrum tab telling DJI, HDZero and other digital signals apart, from sweep steps of synthetic IQ
   add_executable(kp_digital_tests tests/digital_tests.cpp radio/sweep.cpp)
   target_include_directories(kp_digital_tests PRIVATE radio tools)

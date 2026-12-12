@@ -203,12 +203,15 @@ private:
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(double fs);
-  void watch_gain(const Bank &b, int64_t t_ms);
+  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, int64_t t_ms);
+  void watch_gain(const GainControl::Looked &a, const GainControl::Looked *b, int64_t t_ms);
   double write_watch_gain();
   std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
-  void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
-  void combine_antennas(const Bank &b, bool gap, int64_t t_ms);
+  bool snr_due(int64_t t_ms) const;
+  void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
+  void note_combiner(double fs, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
 
   // the steps of a scan or a sweep (_steps), each a retune
@@ -222,7 +225,7 @@ private:
   void scan_step_done();
   void finish_scan();
   void add_spectrum(const std::vector<float> &db, double centre_hz);
-  static void unpack(const Bank &b, Path path, std::vector<cf> &out);
+  static void unpack(const Bank &b, Path path, std::vector<cf> &out, GainControl::Looked *looked = nullptr);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
 
@@ -300,7 +303,9 @@ private:
   int64_t _snr_t_ms = 0;
   float _snr_db = -1;  // < 0: none yet (under _m)
   double _fe_fs = 0, _fe_shift = 0;
-  std::vector<cf> _iq, _iqb;  // the bank in hand: path A, and path B once path_b() was asked for it
+  // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
+  // (path_b(), watch_laid_out()).
+  std::vector<cf> _iq, _iqb;
   bool _iqb_fresh = false;    // _iqb is this bank's
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
