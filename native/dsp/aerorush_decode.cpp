@@ -27,12 +27,11 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   static thread_local std::vector<int> argb;    // our decoder's ARGB frame
 
   acc.insert(acc.end(), din.begin(), din.end());
-  const size_t field = static_cast<size_t>(fs / 50.0);   // PAL field; covers the smaller NTSC field (fs/60) too
-  const size_t need = field + field / 2;                 // ~1.5 field: holds a whole field whatever the phase
-  if (acc.size() < need) return;
-
+  const size_t field = static_cast<size_t>(fs / 50.0);   // one PAL field (fs/50); NTSC field (fs/60) is smaller
+  if (acc.size() < field) return;                         // wait for exactly one field — more than that decodes
+                                                          // a second picture into the same frame (vertical double)
   argb.assign(static_cast<size_t>(width) * height, 0xFF000000);
-  const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(acc.size()), fs, 1, argb.data(), width, height);
+  const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(field), fs, 1, argb.data(), width, height);
   acc.clear();                                            // independent frames (clean; continuity can come later)
   if (lines <= 0) return;                                 // no lock this round — keep the last good frame on screen
 
