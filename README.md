@@ -23,6 +23,10 @@ with its own in-app decoder you can switch to live:
   than the comb filter and draws each line immediately — a line or two sooner than the comb path — so it stays
   real-time where the heavier path overloads.
 
+**Lower end-to-end latency is the goal of the AERORUSH decoder.** The lighter path above is the first step;
+the next is trimming the output pipeline (finer strips, one less field of wait), with measured glass-to-glass
+figures to follow.
+
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/cc0854fc-a584-41cc-8557-2596b854e0a5)
 
 ## What you need
