@@ -70,7 +70,14 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   const int nd = (int)d.size();
   acc.clear();
   scratch.assign((size_t)width * height * 4, 0);
-  auto emit_blank = [&] { if (sink) sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}}); };
+  // Hold the last good frame when a frame can't be decoded (weak signal, lost lock), instead of flashing a blank/
+  // grey frame -- that flashing is the flicker and the mono pop-outs seen on the live signal.
+  static thread_local std::vector<uint8_t> g_last; static thread_local int g_lw = 0, g_lh = 0;
+  auto emit_blank = [&] {
+    if (!sink) return;
+    if (!g_last.empty()) sink(Frame{g_last.data(), g_lw, g_lh, 0, g_lh, LineTimes{}});
+    else sink(Frame{scratch.data(), width, height, 0, height, LineTimes{}});
+  };
 
   // FM-click clip (median +/- 6 MAD).
   { float md = medianf(d.data(), nd); std::vector<float> ad(nd); for (int i = 0; i < nd; i++) ad[i] = std::fabs(d[i] - md);
@@ -111,12 +118,14 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   // Polarity + line lock. Sync is the extreme, flat-tipped excursion, so the correct polarity is the sign whose
   // falling-edge PLL locks almost every line (regular line-rate pulses); the wrong sign thresholds picture content
   // and coasts often. Pick the sign with the higher lock rate, then keep its continuous PLL starts (pal.cpp style).
-  static thread_local int cached_sign = 0; static thread_local int since_probe = 0;
+  // Sticky polarity: once a sign is locked, keep using it; only re-probe the other sign when THIS sign's lock rate
+  // drops (lost lock). Re-probing and flipping every frame was making the picture flicker and pop to mono.
+  static thread_local int cached_sign = 0;
   int best_sign = 0; float best_rate = -1.f; std::vector<int> best_starts; double best_period = 0;
   std::vector<float> ss(ndd);
   int p_lo = 0, p_hi = 2;
-  if (cached_sign != 0 && ++since_probe < 30) { p_lo = (cached_sign > 0) ? 0 : 1; p_hi = p_lo + 1; }
-  else since_probe = 0;
+  if (cached_sign != 0) { p_lo = (cached_sign > 0) ? 0 : 1; p_hi = p_lo + 1; }   // try the locked sign alone first
+  for (int pass = 0; pass < 2; pass++) {
   for (int p = p_lo; p < p_hi; p++) {
     float sgn = p ? -1.f : 1.f;
     for (int i = 0; i < ndd; i++) ss[i] = sgn * sync[i];
@@ -142,6 +151,10 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     }
     float rate = total ? (float)locks / total : 0.f;
     if (rate > best_rate) { best_rate = rate; best_sign = (int)sgn; best_starts = starts; best_period = period; }
+  }
+    // If the locked sign held (good lock rate), keep it. Otherwise widen to both signs and probe again.
+    if (best_rate >= 0.5f || (p_lo == 0 && p_hi == 2)) break;
+    p_lo = 0; p_hi = 2; best_rate = -1.f; best_sign = 0; best_starts.clear(); best_period = 0;
   }
   if (best_sign == 0 || best_starts.empty() || best_period <= 0) { emit_blank(); return; }
   cached_sign = best_sign;
@@ -192,6 +205,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   // PAL burst-reference tracker (fpvDROID burst_lock.cpp): follow the subcarrier phase; the burst's +-45 deg swing
   // gives each line's V switch; a V-switched line's colour band is mirrored so every line's colour agrees.
   double ref_phase = 0, ref_dphi = 0; long ref_last = -1; long lineno = 0;
+  double burst_sum = 0;   // mean burst magnitude over the field -> colour-present check below
   std::vector<Cf> cb(W), cbf(W);
   for (size_t li = startIdx; li < best_starts.size() && (int)Yl.size() < active_n; li++, lineno++) {
     int s0 = best_starts[li];
@@ -200,6 +214,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     // burst phasor against the free-running oscillator
     float br = 0, bi = 0; for (int i = s0 + bq0; i < s0 + bq1; i++) { float c = sg * comp[i]; br += c * cosT[i]; bi += -c * sinT[i]; }
     int bn = bq1 - bq0; if (bn > 0) { br /= bn; bi /= bn; }
+    burst_sum += std::sqrt((double)br * br + (double)bi * bi);
     double bph = std::atan2((double)bi, (double)br);
     double pred = (ref_last < 0) ? bph : ref_phase + ref_dphi * (lineno - ref_last);
     double e = std::remainder(bph - pred, 2.0 * M_PI);
@@ -224,6 +239,12 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   }
   const int R = (int)Yl.size();
   if (R == 0) { emit_blank(); return; }
+  // Colour-present check: if the field's mean burst magnitude collapses versus recent good frames, the colour lock
+  // was momentarily lost -- hold the last good frame rather than flash a grey/garbled one (relative, so it adapts).
+  { float meanBurst = (float)(burst_sum / R);
+    static thread_local float burstAvg = 0; static thread_local bool burstHave = false;
+    if (burstHave && meanBurst < 0.35f * burstAvg) { emit_blank(); return; }
+    burstAvg = burstHave ? (0.9f * burstAvg + 0.1f * meanBurst) : meanBurst; burstHave = true; }
 
   // 3-line comb (fpvDROID separate()): combine colour with the lines +/-lag where brightness matches; keep the
   // neighbour whose colour band is nearer; luma stays yl (brightness below the band).
@@ -278,6 +299,10 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
   std::vector<float> flat; flat.reserve((size_t)R * W);
   for (auto &row : Yl) for (float v : row) flat.push_back(v);
   float blk = percentile(flat.data(), (int)flat.size(), 4.0), wht = percentile(flat.data(), (int)flat.size(), 99.0);
+  // Smooth the black/white levels across frames so the brightness doesn't flicker as the per-frame percentiles jitter.
+  static thread_local float s_blk = 0, s_wht = 0; static thread_local bool s_have = false;
+  if (s_have && wht > blk) { blk = 0.8f * s_blk + 0.2f * blk; wht = 0.8f * s_wht + 0.2f * wht; }
+  s_blk = blk; s_wht = wht; s_have = true;
   float inv = 1.f / (wht - blk + 1e-6f);
   const float UVG = 2.5f;   // colour-to-U/V gain (US=VS=-1 folded in below)
   for (int y = 0; y < oh; y++) {
@@ -294,6 +319,7 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     }
   }
   (void)t_end;
+  g_last.assign(scratch.begin(), scratch.begin() + (size_t)width * oh * 4); g_lw = width; g_lh = oh;  // remember good frame
   if (sink) sink(Frame{scratch.data(), width, oh, 0, oh, LineTimes{}});
 }
 
