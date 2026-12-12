@@ -7,8 +7,8 @@
 name: android
 
 on:
-  push:
-    branches: [main]
+  # Disabled auto-run on this fork: it has no FPVDROID_KEYSTORE signing secrets, so the
+  # release build always failed and spammed. The real APK is built by the aerorush-demod superproject.
   workflow_dispatch:
 
 permissions:

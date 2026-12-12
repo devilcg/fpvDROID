@@ -5,8 +5,7 @@
 name: ci-debug
 
 on:
-  push:
-  pull_request:
+  # Disabled auto-run on this fork: redundant with the aerorush-demod superproject build.
   workflow_dispatch:
 
 permissions:
