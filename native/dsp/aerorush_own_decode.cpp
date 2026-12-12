@@ -142,7 +142,7 @@ int aerorush_decode_disc(const float *d_in, int nd, double fs, int color, int *a
     }
     if (vsync_line >= 0) {
       if (vsync_samp_out && vsync_line < nstart) *vsync_samp_out = starts[vsync_line];  // vsync block start sample
-      int vbi = 10;                              // broad block + full post-equalising blanking -> first active line
+      int vbi = 13;                              // broad block + full post-equalising blanking -> first active line
       v0 = ((vsync_line + vbi) % nstart + nstart) % nstart;
       ndraw = nstart - vbi - 4; if (ndraw < 1) ndraw = nstart;   // also trim pre-equalising at the bottom
     }

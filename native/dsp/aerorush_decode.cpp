@@ -43,7 +43,10 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     int vsync = -1;
     const int lines = aerorush_decode_disc(acc.data(), static_cast<int>(win), fs, 1, argb.data(), width, height, &vsync);
 
-    if (lines > 0) {
+    // Only emit a frame whose vertical sync we actually located. A window that misses the vsync would be drawn
+    // unframed (blanking as a thick bright band at the top, and a vertical jump); dropping it keeps the last good
+    // frame on screen instead, so the band stays thin and the picture never flashes.
+    if (lines > 0 && vsync >= 0) {
       scratch.resize(static_cast<size_t>(width) * height * 4);
       const int *px = argb.data();
       uint8_t *o = scratch.data();
