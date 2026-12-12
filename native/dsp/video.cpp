@@ -391,11 +391,14 @@ private:
   // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
     pic = picture.load(std::memory_order_relaxed);
-    if (comb == pic.comb) return;
+    // AERORUSH always runs the notch chain so the chroma ring is filled for our line renderer; the comb filter
+    // (put_raw) would leave chroma empty and the picture grey. So force comb off while AERORUSH is selected.
+    const bool want_comb = pic.comb && !g_aerorush_decoder.load(std::memory_order_relaxed);
+    if (comb == want_comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
     // back (it draws each a line or two late) are not drawn: their rows keep what the frame before had.
-    filters_change([&] { comb = pic.comb; });
+    filters_change([&] { comb = want_comb; });
     stream_epoch++;
     sep.forget();
   }
