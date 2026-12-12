@@ -13,13 +13,14 @@ class GogglesSink(
     device: UsbDevice,
     private val width: Int,
     private val height: Int,
+    private val fps: Int,
     private val log: (String) -> Unit,
     private val onStopped: (String) -> Unit,
 ) {
     companion object {
         const val WIDTH = 1280   // DJI Goggles 2 Virtual Flight default
         const val HEIGHT = 720
-        const val FPS = 30
+        const val FPS = 30       // default; 60 (Settings.gogglesHighFps) encodes at the field rate for lower latency
 
         /** Every DJI 2ca3:0020 device on USB (Goggles 2, Integra, Goggles 3 share the id). */
         @JvmStatic
@@ -28,7 +29,7 @@ class GogglesSink(
 
     private val link = GogglesLink(usb, device)
     private val bridge = Bridge(
-        link, width, height, FPS, 0,
+        link, width, height, fps, 0,
         Supplier<VideoEncoder.Source> { NativeSurfaceSource(width, height) },
         object : Bridge.Listener {
             override fun status(line: String) = log(line)

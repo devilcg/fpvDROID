@@ -26,12 +26,13 @@ class GogglesOutput(private val ctx: Context, private val appLog: (String) -> Un
     private var askedFor: String? = null    // the device a permission request is out for (no second dialog)
     private var w = GogglesSink.WIDTH        // the encoded resolution sent to the goggles (changeable from the menu)
     private var h = GogglesSink.HEIGHT
+    private var fps = GogglesSink.FPS        // encode frame rate (30 default; 60 = field rate, lower latency)
 
-    /** Change the encoded resolution; if the output is running, restart it so the new size takes effect. */
-    fun setSize(width: Int, height: Int) {
-        if (width == w && height == h) return
-        w = width; h = height
-        say("Goggles resolution set to ${w}x$h.")
+    /** Change the encoded resolution / frame rate; if the output is running, restart it so the new values take effect. */
+    fun setSize(width: Int, height: Int, frameRate: Int = fps) {
+        if (width == w && height == h && frameRate == fps) return
+        w = width; h = height; fps = frameRate
+        say("Goggles output set to ${w}x$h @ ${fps} fps.")
         if (sink != null) { sink?.stop(); sink = null; tryStart() }
     }
 
@@ -103,7 +104,7 @@ class GogglesOutput(private val ctx: Context, private val appLog: (String) -> Un
             return
         }
         try {
-            val s = GogglesSink(usb, d, w, h, ::say) { why -> ui.post { say("Goggles output stopped: $why"); sink = null } }
+            val s = GogglesSink(usb, d, w, h, fps, ::say) { why -> ui.post { say("Goggles output stopped: $why"); sink = null } }
             s.start()
             sink = s
             say("Goggles output started.")

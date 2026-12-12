@@ -71,6 +71,7 @@ class Settings(private val prefs: SharedPreferences) {
     var gogglesOut by pref("goggles_out", true)              // send the picture to a plugged-in DJI Goggles 2
     var gogglesOutFit by pref("goggles_out_fit", FIT)        // how the picture fills the goggles: FIT / CROP (fill) / STRETCH
     var gogglesOutSize by pref("goggles_out_size", 1)        // index into GOGGLES_SIZES: default 1080p — the size that fills DJI Goggles 2
+    var gogglesHighFps by pref("goggles_high_fps", false)    // false: 30 fps (default), true: 60 fps — encode at the field rate for lower latency + smoother motion
     var aerorushDecoder by pref("aerorush_decoder", true)    // default ON: our clean-room decoder draws the picture (A/B)
     // goggles: their own size, in place of scale, and the pictures lined up with their lenses (-1..1, 0 in the middle)
     var gogglesScale by pref("goggles_scale", 1f)            // SCALE_MIN..SCALE_MAX

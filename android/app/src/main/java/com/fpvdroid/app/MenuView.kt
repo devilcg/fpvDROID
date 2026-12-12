@@ -679,6 +679,14 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 s.gogglesOutSize = i
                 on.onGogglesOut()
             }.sized(dpi(240f))))
+        // Goggles frame rate: 60 fps encodes at the decoder's field rate (lower latency, smoother); 30 is safer on bandwidth
+        p.addView(divider(context))
+        p.addView(SettingRow(context, "Goggles frame rate",
+            "60 fps matches the decoder's field rate — lower latency and smoother; drop to 30 if the goggles or USB can't keep up",
+            Segmented(context, listOf("30 fps", "60 fps"), if (s.gogglesHighFps) 1 else 0) { i ->
+                s.gogglesHighFps = i == 1
+                on.onGogglesOut()
+            }.sized(dpi(200f))))
         // AERORUSH: pick the analog decoder (fpvDROID's mature one, or ours — for on-hardware A/B)
         p.addView(divider(context))
         p.addView(SettingRow(context, "Decoder", "Which analog decoder turns the signal into a picture",
