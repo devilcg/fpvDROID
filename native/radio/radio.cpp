@@ -704,8 +704,10 @@ void Radio::decode_loop() {
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
     // route 3 / AERORUSH: when selected, decode with our own decoder (same discriminator output, same sink)
-    if (g_aerorush_decoder.load(std::memory_order_relaxed))
-      aerorush_decode(blk.d, cur->fs_demod(), 720, 484, _gate.sink(), blk.t_sampled, aero_buf);
+    if (g_aerorush_decoder.load(std::memory_order_relaxed)) {
+      const PictureOpts pic = _picture.load(std::memory_order_relaxed);  // same Comb filter / Smooth lines switches
+      aerorush_decode(blk.d, cur->fs_demod(), 720, 484, _gate.sink(), blk.t_sampled, aero_buf, pic.comb, pic.smooth_lines);
+    }
     else
       cur->decode(blk.d, blk.t_sampled);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();

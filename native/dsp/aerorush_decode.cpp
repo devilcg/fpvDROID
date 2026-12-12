@@ -58,12 +58,13 @@ float meanwin(const std::vector<float> &v, int a, int b) { if (b <= a) return 0.
 using Cf = std::complex<float>;
 
 void aerorush_decode(const std::vector<float> &din, double fs, int width, int height,
-                     const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch) {
+                     const FrameSink &sink, double t_end, std::vector<uint8_t> &scratch,
+                     bool comb_on, bool smooth_on) {
   // Accumulate ~one field before decoding (fpvDROID feeds sub-field blocks; our decoder is batch).
   static thread_local std::vector<float> acc;
   if (fs <= 0) return;
   if (!din.empty()) acc.insert(acc.end(), din.begin(), din.end());
-  const size_t need = (size_t)(fs * 0.042);  // ~2.05 fields: a full field fits after the first vsync (vertical stability)
+  const size_t need = (size_t)(fs * 0.028);  // ~1.35 fields: clear-all + earliest vsync keeps a full field, lower latency
   if (acc.size() < need || acc.size() < 4000) return;
   if (acc.size() > need * 4) acc.erase(acc.begin(), acc.end() - need * 2);
   std::vector<float> d(acc);
@@ -246,10 +247,15 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
     if (burstHave && meanBurst < 0.35f * burstAvg) { emit_blank(); return; }
     burstAvg = burstHave ? (0.9f * burstAvg + 0.1f * meanBurst) : meanBurst; burstHave = true; }
 
+  std::vector<std::vector<float>> U(R), V(R);
+  if (!comb_on) {
+    // Light path (Comb filter off): the per-line colour is already on the burst reference with the V switch undone,
+    // so U = qr, V = qi directly. No neighbour combine -> much cheaper -> lower latency, a little more cross colour.
+    for (int r = 0; r < R; r++) { U[r] = Qr[r]; V[r] = Qi[r]; }
+  } else {
   // 3-line comb (fpvDROID separate()): combine colour with the lines +/-lag where brightness matches; keep the
   // neighbour whose colour band is nearer; luma stays yl (brightness below the band).
   const int lag = pal ? 2 : 1; const float kFull = 0.10f, kNone = 0.30f, kNear2 = 0.03f * 0.03f;
-  std::vector<std::vector<float>> U(R), V(R);
   for (int r = 0; r < R; r++) {
     U[r].assign(W, 0.f); V[r].assign(W, 0.f);
     const bool hU = (r - lag >= 0), hD = (r + lag < R);
@@ -270,10 +276,11 @@ void aerorush_decode(const std::vector<float> &din, double fs, int width, int he
       U[r][x] = hr * m; V[r][x] = hi * m;
     }
   }
+  }
 
   // Calm (fpvDROID "Smooth lines", line_separator calm_colour): the picture's colours change slowly, its snow does
   // not, so smooth U/V along the line (box) and down the field (IIR with the row above). Reduces colour speckle.
-  {
+  if (smooth_on) {
     const int hw = std::max(2, (int)std::lround(2.0e-6 * fsd));  // ~cells of a few pixels
     std::vector<float> tu(W), tv(W);
     std::vector<float> pu(W, 0.f), pv(W, 0.f); bool havePrev = false;
