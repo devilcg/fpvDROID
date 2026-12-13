@@ -528,6 +528,7 @@ private:
     ViewOpts gv;
     gv.aspect = _g_aspect;   // the camera's shape (4:3 or 16:9), set from the menu
     gv.fit = _g_fit;         // Fit (bars), Crop (fill the goggles), or Stretch
+    gv.soft = true;          // bilinear: analog-like look when filling the goggles' 1080p canvas
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
