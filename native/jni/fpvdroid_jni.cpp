@@ -328,8 +328,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesSurface(JNIEnv *en
 }
 
 // route 3 / goggles2: how the picture fills the goggles — aspect (4:3 or 16:9) and fit (0 Fit / 1 Stretch / 2 Crop).
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesView(JNIEnv *, jclass, jfloat aspect, jint fit, jfloat scale) {
-  if (g_screen) g_screen->set_goggles_view(aspect, fit, scale);
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setGogglesView(JNIEnv *, jclass, jfloat aspect, jint fit, jfloat scale, jfloat offX, jfloat offY) {
+  if (g_screen) g_screen->set_goggles_view(aspect, fit, scale, offX, offY);
 }
 
 // AERORUSH: select our own decoder (true) or fpvDROID's (false) for the analog path. A/B on hardware.

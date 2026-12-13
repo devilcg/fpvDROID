@@ -289,7 +289,8 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   const int windows = o.stereo ? 2 : 1;
   const float ww = vw / windows;
   // stereo: the two windows, and the pictures in them, moved together by the offset
-  const float ox = o.stereo ? o.offset_x * vw : 0, oy = o.stereo ? -o.offset_y * vh : 0;
+  // offset moves the picture on the frame: used by stereo (both eyes) and by the goggles output (position on the black canvas)
+  const float ox = o.offset_x * vw, oy = -o.offset_y * vh;
   for (int i = 0; i < windows; i++) {
     const Rect home{ww * i + ox, oy, ww, vh};
     Rect r = layout(home, o.aspect, o.fit, std::max(o.scale, 0.01f));

@@ -83,8 +83,9 @@ public:
 
   // route 3 / goggles2: how the picture fills the goggles — the camera's shape (4:3 or 16:9) and the fit (0 Fit:
   // black bars, 1 Stretch, 2 Crop: fill the goggles). Set from the menu; the render thread reads it next frame.
-  void set_goggles_view(float aspect, int fit, float scale) {
+  void set_goggles_view(float aspect, int fit, float scale, float off_x, float off_y) {
     if (scale > 0) _g_scale = scale;   // picture size within the goggles' 1080p frame (centred; black around it)
+    _g_off_x = off_x; _g_off_y = off_y;   // move the picture on the black canvas (fractions of the frame; 0 = centre)
     std::lock_guard<std::mutex> l(_m);
     if (aspect > 0) _g_aspect = aspect;
     _g_fit = fit == 1 ? Fit::Stretch : fit == 2 ? Fit::Crop : Fit::Fit;
@@ -530,6 +531,8 @@ private:
     gv.aspect = _g_aspect;   // the camera's shape (4:3 or 16:9), set from the menu
     gv.fit = _g_fit;         // Fit (bars), Crop (fill the goggles), or Stretch
     gv.scale = _g_scale;     // picture size within the 1080p frame: smaller = crisper + black border, 1 = full height centred
+    gv.offset_x = _g_off_x;  // move the picture on the black canvas (0 = centre)
+    gv.offset_y = _g_off_y;
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
@@ -772,6 +775,7 @@ private:
   float _g_aspect = 4.f / 3;             // the goggles picture's shape and fit, set from the menu (set_goggles_view)
   Fit _g_fit = Fit::Fit;
   float _g_scale = 1;                     // picture size within the goggles' 1080p frame (set_goggles_view); centred, black around
+  float _g_off_x = 0, _g_off_y = 0;       // move the goggles picture on the black canvas (0 = centre)
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
