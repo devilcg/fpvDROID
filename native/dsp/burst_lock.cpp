@@ -21,13 +21,26 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
     _zmag = _nvar = 0;
   }
   pal_v = false;
-  if (mean) return follow_mean(b, mag, burst.noise, pred, li);
+  if (mean) {
+    // PAL: the V switch alternates every line, so once a clean line has anchored which parity carries it
+    // (_pal_v_line/_pal_vsw), predict this line's switch from the line parity instead of measuring it from a
+    // burst that is now mostly noise. follow_mean turns the burst back by that predicted switch before it joins
+    // the mean. Without an anchor the switch is unknown: a fixed de-swing of a +-45 deg burst leaves the two
+    // parities 90 deg apart (orthogonal, not antiphase), so the mean would NOT cancel and a false colour could
+    // lock. So with no parity yet, keep it monochrome (as the old code did for all noisy PAL) until a clean line
+    // anchors the parity; the realistic case (good signal that then degrades) anchors it before the fade.
+    if (_pal && _pal_v_line < 0) return killer(false);
+    if (_pal) pal_v = _pal_vsw ^ (((li - _pal_v_line) & 1) != 0);
+    return follow_mean(b, mag, burst.noise, pred, li, pal_v);
+  }
   double e = std::arg(b * std::polar(1.f, static_cast<float>(-pred)));
   if (_pal) {
     // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
     // in U/V) lands at -45, a V-switched line's (225 deg) at +45.
     pal_v = e > 0;
     e += pal_v ? -M_PI / 4 : M_PI / 4;
+    _pal_v_line = li;  // anchor the V-switch parity while the sync is clean, for the mean path to predict from
+    _pal_vsw = pal_v;
   }
   if (_last_line < 0) {
     _phase = pred + e;
@@ -43,8 +56,10 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   return killer(now == Way::each && _mag > 0.08f * depth && _err < 0.5f);
 }
 
-bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) {
-  const cf d = b * std::polar(1.f, static_cast<float>(-pred));
+bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li, bool pal_v) {
+  cf d = b * std::polar(1.f, static_cast<float>(-pred));
+  // PAL: undo the line's +-45 deg V-switch swing (predicted from parity by the caller) so the mean is coherent.
+  if (_pal) d *= std::polar(1.f, static_cast<float>(pal_v ? -M_PI / 4 : M_PI / 4));
   _zn = std::min(_zn + 1, kLines);
   const float a = 1.f / static_cast<float>(_zn);
   _z += a * (d - _z);

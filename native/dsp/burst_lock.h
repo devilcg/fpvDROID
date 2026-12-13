@@ -14,8 +14,11 @@
 // by the share of signal in what the colour path then gives: the burst's size, squared, against that and what is
 // left of the path's noise (kNoise of a sample's). The picture's colours stay where they are, paler, and the
 // coloured snow is as much paler.
-// NTSC only so far: PAL's swinging burst wants the lines' V switch from more than one line as well. PAL keeps the
-// cut (Way::cut): no colour while the sync is noisy.
+// PAL in noise too: the burst swings +-45 degrees per line with the V switch, so a clean line first anchors which
+// parity carries the switch, then the switch is predicted from the line parity (it alternates every line) while
+// the sync is noisy, and each burst is turned back by that predicted switch before it joins the mean. Without a
+// clean line to anchor, or across a noisy field boundary, the parity is unknown and the mean cancels, so no colour
+// is drawn (never the wrong colour). A clean line re-anchors it.
 #pragma once
 #include <complex>
 #include <cstdint>
@@ -64,6 +67,8 @@ public:
     _good = 0;
     _last_line = -1;
     _snr = 0;
+    _pal_v_line = -1;
+    _pal_vsw = false;
   }
   // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). The burst of a signal whose sync is
   // noisier than kSnrOff is not one to take colour from line by line: its phase is mostly the noise's. Judged over
@@ -91,7 +96,7 @@ private:
   //  cut:  the same, and there is no colour to be had (the sync is noisy);
   //  mean: the sync is noisy, and the reference follows the mean of many lines' bursts (see above).
   enum class Way { each, cut, mean };
-  Way way() const { return !_noise.noisy ? Way::each : _can_average && !_pal ? Way::mean : Way::cut; }
+  Way way() const { return !_noise.noisy ? Way::each : _can_average ? Way::mean : Way::cut; }
 
   static constexpr float kSnrOff = 12, kSnrOn = 16;
   static constexpr int kLines = 128, kMin = 32;
@@ -109,7 +114,7 @@ private:
   static constexpr Calm kEachCalm{0.3f, 2};
   static constexpr float kEachHi = 50, kEachLo = 30;
 
-  bool follow_mean(std::complex<float> b, float mag, float nv, double pred, int64_t line);
+  bool follow_mean(std::complex<float> b, float mag, float nv, double pred, int64_t line, bool pal_v);
   void note(int64_t line, float mag, float e);
   bool killer(bool ok);
 
@@ -118,6 +123,8 @@ private:
   NoisyLatch _noise{kSnrOff, kSnrOn};  // the sync is too noisy for a line's burst
   double _phase = 0, _dphi = 0;  // the reference phase (rad) and its drift per line
   int64_t _last_line = -1;       // the line of the last burst (-1: none yet)
+  int64_t _pal_v_line = -1;      // PAL: the line that last anchored the V-switch parity (-1: none yet)
+  bool _pal_vsw = false;         // PAL: whether that anchor line's V was switched
   float _mag = 0, _err = 1;      // the bursts' amplitude (MHz) and mean |phase error| (rad), smoothed
   float _size = 0;
   float _snr = 0;                // the sync's snr lately (0: not known)

@@ -348,6 +348,61 @@ static void a_moderately_noisy_signal_has_calm_colour() {
   CHECK(at({30}, true).share == 0);
 }
 
+// PAL keeps its colour in noise too, the way NTSC does, once a clean line has anchored the V-switch parity. The
+// burst swings +-45 deg per line; a clean lock first fixes which parity carries the switch, then it is predicted
+// from the line parity while the sync is noisy and the burst is turned back by it before it joins the mean. A
+// deterministic burst (no RNG) exercises the path: a clean lock phase, then a noisy marginal phase. And the
+// safety side: with no clean line to anchor the parity (noisy from the very start), PAL stays monochrome rather
+// than locking a false colour from the orthogonal mean of an un-anchored swinging burst.
+static void pal_colour_survives_noise_once_anchored() {
+  const float depth = 1.0f;
+  // deterministic bounded jitter, no RNG: a couple of incommensurate sines
+  const auto jit = [](int i) { return 0.35f * std::sin(i * 1.7f) + 0.15f * std::sin(i * 0.37f); };
+  // --- anchored: lock clean, then degrade. Colour should stay on, V-switch mostly right. ---
+  {
+    BurstLock b(true);
+    b.set_std(true);
+    int on = 0, total = 0, vwrong = 0;
+    for (int li = 0; li < 2000; li++) {
+      const bool clean = li < 300;
+      b.sync_snr(clean ? 60.f : 8.f);
+      const float mag = clean ? 0.30f * depth : 0.10f * depth + 0.02f * depth * std::sin(li * 0.9f);
+      const bool vsw = li & 1;                                        // true PAL V-switch: alternates every line
+      const float ph = (vsw ? static_cast<float>(M_PI / 4) : static_cast<float>(-M_PI / 4)) + (clean ? 0.f : jit(li));
+      bool pal_v = false;
+      const bool c = b.line(Burst{std::polar(std::max(mag, 0.f), ph), 0.3f}, li, depth, pal_v);
+      if (li >= 400) {                                                // after the mean has settled in noise
+        total++;
+        if (c) {
+          on++;
+          if (pal_v != vsw) vwrong++;
+        }
+      }
+    }
+    CHECK(on > total * 9 / 10 && vwrong < total / 20);                // colour held, V-switch almost always right
+  }
+  // --- un-anchored: noisy from the start, never a clean line. Colour must stay off (no false colour). ---
+  {
+    BurstLock b(true);
+    b.set_std(true);
+    for (int k = 0; k < 200; k++) b.sync_snr(6.f);                    // drive the sync-noise latch noisy first
+    int on = 0, total = 0;
+    for (int li = 0; li < 2000; li++) {
+      b.sync_snr(6.f);
+      const float mag = 0.10f * depth + 0.02f * depth * std::sin(li * 0.9f);
+      const bool vsw = li & 1;
+      const float ph = (vsw ? static_cast<float>(M_PI / 4) : static_cast<float>(-M_PI / 4)) + jit(li);
+      bool pal_v = false;
+      const bool c = b.line(Burst{std::polar(std::max(mag, 0.f), ph), 0.3f}, li, depth, pal_v);
+      if (li >= 400) {
+        total++;
+        if (c) on++;
+      }
+    }
+    CHECK(on == 0);                                                   // no anchor -> monochrome, never a false lock
+  }
+}
+
 // A noisy signal keeps its colour. One line's burst is mostly noise then, and the decoder used to show no colour
 // (with the hold), or bands of wrong colour (without): now the bursts are averaged over many lines, and the
 // picture's colour is the clean signal's: the same hue, and the paler the larger the noise (a tenth of the clean
@@ -689,6 +744,7 @@ int main() {
   a_block_missing_from_a_weak_signal();
   a_clean_signal_reads_clean();
   a_moderately_noisy_signal_has_calm_colour();
+  pal_colour_survives_noise_once_anchored();
   a_noisy_signal_keeps_its_colour();
   a_noisy_signal_gets_a_channel_filter();
   the_filter_takes_of_a_colour_by_its_brightness();
