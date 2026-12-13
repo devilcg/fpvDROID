@@ -33,12 +33,6 @@ struct ViewOpts {
                            // the viewport's width
   float offset_x = 0;      // both windows and their pictures moved right (+) or left (-), a fraction of the width
   float offset_y = 0;      // both moved up (+) or down (-), a fraction of the viewport's height
-  // Goggles (route 3): upscale the picture with bilinear, not bicubic. Bicubic sharpening of the low-detail analog
-  // source adds high-frequency content that inflates the H.264 keyframe; at 1080p that pushes keyframes past the
-  // goggles' ~56 KB frame limit (FrameGuard), forcing the bitrate ladder down to high QP -> blocky macroblocks.
-  // A softer upscale keeps keyframes under the cap at low QP, so the goggles picture stays clean. (The phone screen
-  // keeps bicubic.)
-  bool soft = false;
   bool operator==(const ViewOpts &) const = default;
 };
 
