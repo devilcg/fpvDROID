@@ -14,6 +14,22 @@ processing and lower latency. [What changed since kepyur](#what-changed-since-ke
 
 *AERORUSH decoder on hardware — analog FPV decoded in colour to DJI Goggles 2 output ([download](docs/media/demo-aerorush-colour-v0.1.0.mp4) if the player doesn't load).*
 
+### 📲 Get the app & connect
+
+**Download the latest Android app:** **[Releases → aerorush-fpv.apk](https://github.com/devilcg/fpvDROID/releases/latest)**
+
+```
+phone ──OTG──> powered USB hub ──> Wi-Fi SDR dongle (RTL8812BU)
+                               └──> DJI Goggles 2 / Integra
+```
+
+1. Use a **powered** USB hub (the dongle and goggles together draw more than the phone can supply).
+2. Plug the **RTL8812BU dongle** and the **goggles** into the hub.
+3. Connect the goggles with a **USB-A cable** — ⚠️ **C-to-C does not work**.
+4. Power the goggles on, open **More › DJI Virtual Flight**. The picture appears on its own (if not,
+   toggle **DJI Goggles 2 output** off/on in the **View** tab). **720p** is the goggle's sweet spot; use
+   **Goggles size ~90%** and the position sliders to place it.
+
 This fork adds **AERORUSH** — analog FPV straight into **DJI Goggles 2 / Integra** over USB (Virtual Flight),
 with its own in-app decoder you can switch to live:
 
