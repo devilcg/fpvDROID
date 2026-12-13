@@ -528,6 +528,7 @@ private:
     ViewOpts gv;
     gv.aspect = _g_aspect;   // the camera's shape (4:3 or 16:9), set from the menu
     gv.fit = _g_fit;         // Fit (bars), Crop (fill the goggles), or Stretch
+    gv.soft = true;          // bilinear upscale: smaller H.264 keyframes that fit the goggles' frame cap (no blocks)
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;

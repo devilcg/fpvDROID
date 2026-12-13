@@ -318,7 +318,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then
     // the picture over it, or added to it while the two cross-fade
     if (card) quad(_card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
-    if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
+    if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, !o.soft);
   }
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_BLEND);
