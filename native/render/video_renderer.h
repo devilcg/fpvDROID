@@ -33,10 +33,6 @@ struct ViewOpts {
                            // the viewport's width
   float offset_x = 0;      // both windows and their pictures moved right (+) or left (-), a fraction of the width
   float offset_y = 0;      // both moved up (+) or down (-), a fraction of the viewport's height
-  // Goggles (route 3): upscale with bilinear, not bicubic. The low-detail analog source (~484 lines) upscaled to
-  // 1080p with bicubic looks sharp/ringy ("digital"); bilinear gives the softer, analog-like look the phone shows,
-  // while still filling the goggles' native 1080p canvas. The stream stays well under the frame cap either way.
-  bool soft = false;
   bool operator==(const ViewOpts &) const = default;
 };
 
