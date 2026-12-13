@@ -83,7 +83,8 @@ public:
 
   // route 3 / goggles2: how the picture fills the goggles — the camera's shape (4:3 or 16:9) and the fit (0 Fit:
   // black bars, 1 Stretch, 2 Crop: fill the goggles). Set from the menu; the render thread reads it next frame.
-  void set_goggles_view(float aspect, int fit) {
+  void set_goggles_view(float aspect, int fit, float scale) {
+    if (scale > 0) _g_scale = scale;   // picture size within the goggles' 1080p frame (centred; black around it)
     std::lock_guard<std::mutex> l(_m);
     if (aspect > 0) _g_aspect = aspect;
     _g_fit = fit == 1 ? Fit::Stretch : fit == 2 ? Fit::Crop : Fit::Fit;
@@ -528,7 +529,7 @@ private:
     ViewOpts gv;
     gv.aspect = _g_aspect;   // the camera's shape (4:3 or 16:9), set from the menu
     gv.fit = _g_fit;         // Fit (bars), Crop (fill the goggles), or Stretch
-    gv.soft = true;          // bilinear: analog-like look when filling the goggles' 1080p canvas
+    gv.scale = _g_scale;     // picture size within the 1080p frame: smaller = crisper + black border, 1 = full height centred
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
@@ -770,6 +771,7 @@ private:
   bool _g_gl_ready = false;
   float _g_aspect = 4.f / 3;             // the goggles picture's shape and fit, set from the menu (set_goggles_view)
   Fit _g_fit = Fit::Fit;
+  float _g_scale = 1;                     // picture size within the goggles' 1080p frame (set_goggles_view); centred, black around
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
