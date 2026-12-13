@@ -81,9 +81,11 @@ void BurstLock::note(int64_t li, float mag, float e) {
 }
 
 // The colour killer, with hysteresis: a count that a good burst raises by one (to 60 at most) and a bad one lowers
-// by two. Colour comes on at 40 and goes off at 0.
+// by one. Colour comes on at 40 and goes off at 0. The bad-line penalty was two; at one the colour holds through
+// twice as many bad lines before it is killed, so a signal hovering at the margin stays in colour instead of
+// flicking to mono. A dead signal has no burst (coherence ~0, ok stays false) so it still drops to mono.
 bool BurstLock::killer(bool ok) {
-  _good = ok ? std::min(_good + 1, 60) : std::max(_good - 2, 0);
+  _good = ok ? std::min(_good + 1, 60) : std::max(_good - 1, 0);
   if (!_on && _good >= 40) _on = true;
   if (_on && _good == 0) _on = false;
   return _on;

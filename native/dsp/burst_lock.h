@@ -95,7 +95,8 @@ private:
 
   static constexpr float kSnrOff = 12, kSnrOn = 16;
   static constexpr int kLines = 128, kMin = 32;
-  static constexpr float kOn = 0.4f, kOff = 0.25f;
+  static constexpr float kOn = 0.4f, kOff = 0.20f;  // stay locked to a weaker averaged burst (was 0.25): less
+                                                    // colour->mono flicker at the signal margin; onset (kOn) unchanged
   static constexpr double kStep = 0.05, kDrift = 0.0005;
   static constexpr float kNoise = 0.3f;
   static constexpr Calm kMeanCalm{0.1f, 3};  // Way::mean's colour is drawn this calm
