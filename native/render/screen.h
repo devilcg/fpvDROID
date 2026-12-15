@@ -536,9 +536,10 @@ private:
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
-    gs.sharpen = 0.8f;   // horizontal peaking on the goggles output only (the phone preview stays unsharpened):
-                         // the hardware UVC receiver (bridge app) does this; our soft FM demod needs it to look
-                         // as crisp when magnified at 720p. TEST strength; make it a menu slider if the A/B is good.
+    gs.sharpen = 2.0f;   // 2D unsharp on the goggles output only (the phone preview stays unsharpened):
+                         // the hardware UVC receiver (bridge app) does aperture correction; our soft FM demod
+                         // needs it to look as crisp when magnified at 720p. Strong (2.0) on purpose so the A/B
+                         // is unmistakable -- may look over-sharp; dial back + make it a menu slider if it's the lever.
     // the real surface size, not the asked-for 1280x720: a mismatch pushes the picture off-centre
     EGLint gw = _g_w, gh = _g_h;
     eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &gw);

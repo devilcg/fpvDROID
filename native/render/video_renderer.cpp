@@ -87,11 +87,13 @@ void main() {
   float a = inside();
   if (a <= 0.0) discard;
   vec3 c = u_bicubic != 0 ? bicubic(v_uv) : texture(u_tex, v_uv).rgb;
-  if (u_sharpen > 0.0) {                      // horizontal peaking: boost edges the soft FM demod rounds off,
-    float dx = 1.0 / u_size.x;                // the way a hardware analog receiver's aperture correction does
-    vec3 l = texture(u_tex, vec2(v_uv.x - dx, v_uv.y)).rgb;
-    vec3 r = texture(u_tex, vec2(v_uv.x + dx, v_uv.y)).rgb;
-    c = clamp(c + u_sharpen * (c - 0.5 * (l + r)), 0.0, 1.0);
+  if (u_sharpen > 0.0) {                      // 2D unsharp mask: boost edges the soft FM demod + upscale round off,
+    vec2 d = 1.0 / u_size;                     // one source texel in each axis (horizontal AND vertical)
+    vec3 blur = (texture(u_tex, vec2(v_uv.x - d.x, v_uv.y)).rgb   // the vertical term matters most: the 484->720
+               + texture(u_tex, vec2(v_uv.x + d.x, v_uv.y)).rgb   // line upscale is where the softness lives,
+               + texture(u_tex, vec2(v_uv.x, v_uv.y - d.y)).rgb   // and a horizontal-only peak can't touch it
+               + texture(u_tex, vec2(v_uv.x, v_uv.y + d.y)).rgb) * 0.25;
+    c = clamp(c + u_sharpen * (c - blur), 0.0, 1.0);
   }
   o_col = vec4(c * (u_gain * a), u_alpha * a);
 }
