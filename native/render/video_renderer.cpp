@@ -52,6 +52,7 @@ uniform float u_alpha;
 uniform int u_bicubic;
 uniform vec4 u_clip;      // the window, in framebuffer pixels from the bottom left: x0 y0 x1 y1
 uniform float u_radius;   // its corners' radius, pixels
+uniform float u_sharpen;  // horizontal peaking strength (0 = off); analog "aperture correction"
 out vec4 o_col;
 vec3 bicubic(vec2 uv) {
   vec2 pos = uv * u_size;
@@ -86,6 +87,12 @@ void main() {
   float a = inside();
   if (a <= 0.0) discard;
   vec3 c = u_bicubic != 0 ? bicubic(v_uv) : texture(u_tex, v_uv).rgb;
+  if (u_sharpen > 0.0) {                      // horizontal peaking: boost edges the soft FM demod rounds off,
+    float dx = 1.0 / u_size.x;                // the way a hardware analog receiver's aperture correction does
+    vec3 l = texture(u_tex, vec2(v_uv.x - dx, v_uv.y)).rgb;
+    vec3 r = texture(u_tex, vec2(v_uv.x + dx, v_uv.y)).rgb;
+    c = clamp(c + u_sharpen * (c - 0.5 * (l + r)), 0.0, 1.0);
+  }
   o_col = vec4(c * (u_gain * a), u_alpha * a);
 }
 )";
@@ -150,6 +157,7 @@ bool VideoRenderer::init() {
   _u_gain = glGetUniformLocation(_prog, "u_gain");
   _u_alpha = glGetUniformLocation(_prog, "u_alpha");
   _u_bicubic = glGetUniformLocation(_prog, "u_bicubic");
+  _u_sharpen = glGetUniformLocation(_prog, "u_sharpen");
   _u_clip = glGetUniformLocation(_prog, "u_clip");
   _u_radius = glGetUniformLocation(_prog, "u_radius");
   static const float quad[] = {0, 0, 1, 0, 0, 1, 1, 1};
@@ -224,12 +232,13 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
 }
 
 // One texture into the window set up by draw() (rect, scissor, clip and radius already given).
-void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic) {
+void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic, float sharpen) {
   glBindTexture(GL_TEXTURE_2D, tex);
   glUniform2f(_u_size, static_cast<float>(tex_w), static_cast<float>(tex_h));
   glUniform1f(_u_gain, gain);
   glUniform1f(_u_alpha, alpha);
   glUniform1i(_u_bicubic, bicubic ? 1 : 0);
+  glUniform1f(_u_sharpen, sharpen);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -319,7 +328,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then
     // the picture over it, or added to it while the two cross-fade
     if (card) quad(_card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
-    if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
+    if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true, s.sharpen);
   }
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_BLEND);

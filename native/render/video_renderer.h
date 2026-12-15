@@ -53,6 +53,7 @@ struct Scene {
   float gain = 1;      // how much of the picture: 1 = all of it, 0 = none (the NO SIGNAL card in its place, e.g. a
                        // stale picture faded out), in between the two cross-faded
   float bright = 1;    // the picture's own brightness (a stale one, held over a reopen, is dimmed)
+  float sharpen = 0;   // horizontal peaking strength on the picture (0 = off); set for the goggles output
   std::string label;   // what the card says: the chosen channel ("R8"), or "" for NO SIGNAL
   bool operator==(const Scene &) const = default;
 };
@@ -86,7 +87,7 @@ public:
 
 private:
   void ensure_card(float aspect, const std::string &label);
-  void quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic);
+  void quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic, float sharpen = 0);
   // draw() and draw_band(): the scene, the whole viewport (cleared first) or only what shows the picture's rows
   // between band[0] and band[1] (fractions of its height, top first).
   void paint(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, const float *band);
@@ -106,7 +107,7 @@ private:
   std::string _card_label;  // what the card made says
   bool _have = false;
   // uniform locations
-  int _u_rect = -1, _u_size = -1, _u_gain = -1, _u_alpha = -1, _u_bicubic = -1, _u_clip = -1, _u_radius = -1;
+  int _u_rect = -1, _u_size = -1, _u_gain = -1, _u_alpha = -1, _u_bicubic = -1, _u_clip = -1, _u_radius = -1, _u_sharpen = -1;
 };
 
 }  // namespace kp
