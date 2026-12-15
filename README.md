@@ -10,6 +10,10 @@ processing and lower latency. [What changed since kepyur](#what-changed-since-ke
 
 ## AERORUSH
 
+> ## ⚡ Use v0.1.9 or later — full-resolution picture
+> The AERORUSH analog decoder (goggles2 output) now **weaves both interlaced video fields** into one full-resolution frame, so the DJI Goggles 2 picture is **sharp at 720p** instead of soft — earlier builds used a single field (half the vertical lines). Roughly 2× the vertical detail (measured 3.74× on a real recording). Toggle it in the app under *Picture → Full resolution (weave)*.
+> **👉 [Get the v0.1.9 app](https://github.com/devilcg/aerorush-demod/releases/latest)**
+
 <video src="https://github.com/devilcg/fpvDROID/raw/main/docs/media/demo-aerorush-colour-v0.1.0.mp4" controls muted playsinline width="420"></video>
 
 *AERORUSH decoder on hardware — analog FPV decoded in colour to DJI Goggles 2 output ([download](docs/media/demo-aerorush-colour-v0.1.0.mp4) if the player doesn't load).*
