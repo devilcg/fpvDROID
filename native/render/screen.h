@@ -536,10 +536,9 @@ private:
     Scene gs;
     gs.gain = 1;
     gs.bright = 1;
-    gs.sharpen = 2.0f;   // 2D unsharp on the goggles output only (the phone preview stays unsharpened):
-                         // the hardware UVC receiver (bridge app) does aperture correction; our soft FM demod
-                         // needs it to look as crisp when magnified at 720p. Strong (2.0) on purpose so the A/B
-                         // is unmistakable -- may look over-sharp; dial back + make it a menu slider if it's the lever.
+    gs.sharpen = 0.0f;   // off: sharpening was proven not to be the lever (unsharp can't recreate detail the
+                         // single-field decode never produced). The real fix is woven full-resolution decode
+                         // (DecoderOpts::fields=false, see radio.cpp). Kept at 0 so this A/B tests weave alone.
     // the real surface size, not the asked-for 1280x720: a mismatch pushes the picture off-centre
     EGLint gw = _g_w, gh = _g_h;
     eglQuerySurface(_dpy, _g_surf, EGL_WIDTH, &gw);

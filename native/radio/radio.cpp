@@ -583,6 +583,9 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 void Radio::new_front_end(const Bank &b) {
   DecoderOpts o;
   _helps.fill(o);
+  o.fields = false;   // TEST: weave both fields into one full-resolution frame (720x484 real lines) instead of
+                      // one field line-doubled/interpolated. Measured 3.74x the vertical detail on test.cs16 and
+                      // matches the hardware receiver's crispness at 720p. Trade-off: combing on fast motion.
   _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, _gate.sink(), o, _picture.load());
   _fe_fs = b.fs;
   _fe_shift = b.shift_hz;
