@@ -25,6 +25,8 @@ inline constexpr DecoderHelp kDecoderHelps[] = {
     {"KP_COAST", &DecoderOpts::coast},
     {"KP_FILTER", &DecoderOpts::channel_filter},
     {"KP_FILTER_COLOUR", &DecoderOpts::filter_colour},
+    {"KP_FIELDS", &DecoderOpts::fields},  // "0": weave both fields into one full-resolution frame (sharper, combs on
+                                          // fast motion); "1": one field, line-doubled/smoothed (default, motion-smooth)
 };
 
 // The switches as last set: set() from any thread, fill() when a decoder is made.
